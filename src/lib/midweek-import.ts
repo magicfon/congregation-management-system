@@ -33,9 +33,10 @@ export function discoverIssues(html: string) {
   if (!links.length) throw new Error('找不到手冊期別')
   return [...new Set(links.map(officialUrl))]
 }
+// 跨年週的標題帶年份，例如「2026年12月28日～2027年1月3日」。
 export function discoverWeeks(html: string, issue: string) {
   const $ = load(html); $('rt,rp').remove()
-  const urls = $('h2 a[href]').filter((_, e) => /^\d{1,2}月\d{1,2}/.test(clean($(e).text()))).map((_, e) => officialUrl($(e).attr('href')!)).get()
+  const urls = $('h2 a[href]').filter((_, e) => /^(?:\d{4}年)?\d{1,2}月\d{1,2}/.test(clean($(e).text()))).map((_, e) => officialUrl($(e).attr('href')!)).get()
   if (!urls.length) throw new Error(`找不到週次：${decodeURIComponent(issue).split('/').filter(Boolean).pop()}`)
   return [...new Set(urls)]
 }

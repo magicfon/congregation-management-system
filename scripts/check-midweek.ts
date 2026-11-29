@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { parseWeek, discoverIssues, discoverYears, officialUrl } from '../src/lib/midweek-import'
+import { parseWeek, discoverIssues, discoverWeeks, discoverYears, officialUrl } from '../src/lib/midweek-import'
 import { comparableText, currentAndFutureWeeks, diffSources, isPastWeek, pastWeeks, newMeeting, nextMidweekCheck, timeline, validateMeeting } from '../src/lib/midweek'
+const crossYear = '<h2><a href="/cmn-hant/多媒體圖書館/耶和華見證人聚會手冊/聚會手冊2026年11-12月/傳道與生活聚會節目表2026年12月21-27日/">12月21-27日</a></h2><h2><a href="/cmn-hant/多媒體圖書館/耶和華見證人聚會手冊/聚會手冊2026年11-12月/傳道與生活聚會節目表2026年12月28日2027年1月3日/">2026年12月28日～2027年1月3日</a></h2><h2><a href="/cmn-hant/多媒體圖書館/耶和華見證人聚會手冊/聚會手冊2027年3-4月/2027紀念聚會讀經進度表/">2027紀念聚會讀經進度表</a></h2>'
+assert.equal(discoverWeeks(crossYear, 'issue').length, 2, '跨年週標題帶年份也要列入週次')
 const root = process.argv[2] || 'scripts/fixtures/midweek'
 const completed = { month: '2026-10', completedAt: '2026-10-11T13:49:47Z', remaining: 0, errors: [] }
 assert.equal(nextMidweekCheck(completed, new Date('2026-10-13T10:00:00Z')).toISOString(), '2026-10-31T19:00:00.000Z')
