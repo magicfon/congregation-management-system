@@ -70,20 +70,25 @@ export async function studentNoticeSample(db: PrismaClient, today: string) {
 // 正式發送：發布後由管理員按鈕發送，只發新增或變動的人；被換掉的人收到取消訊息（ADR-0090）。
 type SentEntry = { memberId: string; name: string; fingerprint: string; date: string; title: string; token?: string; confirmedAt?: string; resentAt?: string }
 type SentLog = Record<string, SentEntry>
-export type NoticePlanRow = { key: string; itemId: string; name: string; assistant: string; title: string; date: string; status: 'new' | 'updated' | 'cancel' | 'unchanged' | 'unreachable'; reason?: string; confirmedAt?: string; resentAt?: string }
+export type NoticePlanRow = { key: string; itemId: string; name: string; assistant: string; title: string; date: string; status: 'new' | 'updated' | 'cancel' | 'unchanged' | 'unreachable'; reason?: string; confirmedAt?: string; resentAt?: string; handedAt?: string }
 const LOG_PREFIX = 'midweek:student-notices:'
+// 需自行轉交的通知單，管理員標記「已手動轉交」的紀錄；內容或人變了就失效（ADR-0152）。
+const HANDED_PREFIX = 'midweek:student-notices-handed:'
+type HandedLog = Record<string, { name: string; fingerprint: string; handedAt: string; by: string }>
 const fingerprint = (notice: StudentNotice) => [notice.name, notice.assistant, notice.date, notice.title, notice.classNumber].join('|')
 
 async function buildPlan(db: PrismaClient, weekId: string) {
   if (!/^[a-f0-9]{24}$/.test(weekId)) throw new MeetingError('操作格式錯誤')
-  const [row, logRow, members] = await Promise.all([
+  const [row, logRow, members, handedRow] = await Promise.all([
     db.setting.findUnique({ where: { key: `midweek:record:${weekId}` } }),
     db.setting.findUnique({ where: { key: LOG_PREFIX + weekId } }),
     db.member.findMany({ where: { active: true, deletedAt: null }, select: { id: true, name: true, lineuid: true, lineNotificationsEnabled: true } }),
+    db.setting.findUnique({ where: { key: HANDED_PREFIX + weekId } }),
   ])
   const meeting = row ? (JSON.parse(row.value) as MeetingRecord).published : null
   if (!meeting) throw new MeetingError('這週尚未發布，發布後才能發送通知單')
   const log: SentLog = logRow ? JSON.parse(logRow.value) : {}
+  const handed: HandedLog = handedRow ? JSON.parse(handedRow.value) : {}
   const send: { key: string; notice: StudentNotice; updated: boolean; member: { id: string; lineuid: string } }[] = []
   const cancels: { key: string; entry: SentEntry; lineuid: string | null }[] = []
   const rows: NoticePlanRow[] = []
@@ -106,7 +111,11 @@ async function buildPlan(db: PrismaClient, weekId: string) {
     if (previous && previous.memberId === member?.id && previous.fingerprint.replace(/[[\]]/g, '') === fingerprint(notice)) { rows.push({ ...base, status: 'unchanged', ...(previous.confirmedAt ? { confirmedAt: previous.confirmedAt } : {}), ...(previous.resentAt ? { resentAt: previous.resentAt } : {}) }); continue }
     if (previous && previous.memberId !== member?.id) rows.push(cancelRow(key, previous))
     const reason = !member ? (matches.length ? '成員姓名重複' : '找不到成員') : !member.lineuid ? '未綁定 LINE' : !member.lineNotificationsEnabled ? '已關閉 LINE 通知' : ''
-    if (reason) { rows.push({ ...base, status: 'unreachable', reason }); continue }
+    if (reason) {
+      const mark = handed[key]
+      rows.push({ ...base, status: 'unreachable', reason, ...(mark && mark.name === notice.name && mark.fingerprint === fingerprint(notice) ? { handedAt: mark.handedAt } : {}) })
+      continue
+    }
     const updated = !!previous && previous.memberId === member!.id
     send.push({ key, notice, updated, member: { id: member!.id, lineuid: member!.lineuid! } })
     rows.push({ ...base, status: updated ? 'updated' : 'new' })
@@ -205,4 +214,22 @@ export async function resendStudentNotice(db: PrismaClient, weekId: string, key:
     await db.setting.update({ where: { key: LOG_PREFIX + weekId }, data: { value: JSON.stringify(next) } })
   }
   return { resentAt }
+}
+
+// 看板「已手動轉交」：需自行轉交的學生，管理員轉交後標記，看板就不再列出（ADR-0152）。
+export async function markNoticeHanded(db: PrismaClient, weekId: string, key: string, by: string, now = new Date()) {
+  const { rows } = await buildPlan(db, weekId)
+  const row = rows.find(r => r.key === key)
+  if (!row || row.status !== 'unreachable') throw new MeetingError('這張通知單已變動，請重新整理')
+  const record = await db.setting.findUnique({ where: { key: `midweek:record:${weekId}` } })
+  const meeting = record ? (JSON.parse(record.value) as MeetingRecord).published : null
+  const notice = meeting && studentNotices(weekId, meeting).find(n => `${n.itemId}:student` === key)
+  if (!notice) throw new MeetingError('這張通知單已變動，請重新整理')
+  const current = await db.setting.findUnique({ where: { key: HANDED_PREFIX + weekId } })
+  const handed: HandedLog = current ? JSON.parse(current.value) : {}
+  const handedAt = now.toISOString()
+  handed[key] = { name: notice.name, fingerprint: fingerprint(notice), handedAt, by }
+  const value = JSON.stringify(handed)
+  await db.setting.upsert({ where: { key: HANDED_PREFIX + weekId }, create: { key: HANDED_PREFIX + weekId, value }, update: { value } })
+  return { handedAt }
 }

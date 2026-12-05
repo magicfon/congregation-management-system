@@ -21,7 +21,7 @@ async function post(body: object) {
 function Person({ label, row }: { label: string; row?: NoticePlanRow }) {
   if (!row) return null
   // 學生在 LINE 按「收到」後顯示已確認。
-  const [text, color] = row.confirmedAt ? ['已確認', 'bg-green-500/15 text-green-300'] : badges[row.status]
+  const [text, color] = row.confirmedAt ? ['已確認', 'bg-green-500/15 text-green-300'] : row.handedAt ? ['已手動轉交', 'bg-green-500/15 text-green-300'] : badges[row.status]
   return <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
     <span className="w-10 shrink-0 text-sm text-mc-text/60">{label}</span>
     <span className="text-base font-medium">{row.name}</span>
