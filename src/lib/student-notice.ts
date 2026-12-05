@@ -68,9 +68,9 @@ export async function studentNoticeSample(db: PrismaClient, today: string) {
 }
 
 // 正式發送：發布後由管理員按鈕發送，只發新增或變動的人；被換掉的人收到取消訊息（ADR-0090）。
-type SentEntry = { memberId: string; name: string; fingerprint: string; date: string; title: string; token?: string; confirmedAt?: string }
+type SentEntry = { memberId: string; name: string; fingerprint: string; date: string; title: string; token?: string; confirmedAt?: string; resentAt?: string }
 type SentLog = Record<string, SentEntry>
-export type NoticePlanRow = { key: string; itemId: string; name: string; assistant: string; title: string; date: string; status: 'new' | 'updated' | 'cancel' | 'unchanged' | 'unreachable'; reason?: string; confirmedAt?: string }
+export type NoticePlanRow = { key: string; itemId: string; name: string; assistant: string; title: string; date: string; status: 'new' | 'updated' | 'cancel' | 'unchanged' | 'unreachable'; reason?: string; confirmedAt?: string; resentAt?: string }
 const LOG_PREFIX = 'midweek:student-notices:'
 const fingerprint = (notice: StudentNotice) => [notice.name, notice.assistant, notice.date, notice.title, notice.classNumber].join('|')
 
@@ -103,7 +103,7 @@ async function buildPlan(db: PrismaClient, weekId: string) {
     const member = matches.length === 1 ? matches[0] : null
     const previous = log[key]
     const base = { key, itemId: notice.itemId!, name: notice.name, assistant: notice.assistant, title: notice.title, date: notice.date }
-    if (previous && previous.memberId === member?.id && previous.fingerprint.replace(/[[\]]/g, '') === fingerprint(notice)) { rows.push({ ...base, status: 'unchanged', ...(previous.confirmedAt ? { confirmedAt: previous.confirmedAt } : {}) }); continue }
+    if (previous && previous.memberId === member?.id && previous.fingerprint.replace(/[[\]]/g, '') === fingerprint(notice)) { rows.push({ ...base, status: 'unchanged', ...(previous.confirmedAt ? { confirmedAt: previous.confirmedAt } : {}), ...(previous.resentAt ? { resentAt: previous.resentAt } : {}) }); continue }
     if (previous && previous.memberId !== member?.id) rows.push(cancelRow(key, previous))
     const reason = !member ? (matches.length ? '成員姓名重複' : '找不到成員') : !member.lineuid ? '未綁定 LINE' : !member.lineNotificationsEnabled ? '已關閉 LINE 通知' : ''
     if (reason) { rows.push({ ...base, status: 'unreachable', reason }); continue }
@@ -180,4 +180,29 @@ export async function studentNoticeOverview(db: PrismaClient, today: string): Pr
     if (rows.length) result.push({ weekId: week.weekId, date: week.meeting.date, rows })
   }
   return result
+}
+
+// 看板「再發一次」：未確認的學生重發同一張通知單，沿用原本的確認碼，新舊卡片按「收到」都有效（ADR-0151）。
+export async function resendStudentNotice(db: PrismaClient, weekId: string, key: string, now = new Date()) {
+  if (!lineBotReady()) throw new MeetingError('LINE 官方帳號尚未啟用')
+  const { rows, log } = await buildPlan(db, weekId)
+  const row = rows.find(r => r.key === key)
+  const entry = log[key]
+  if (!row || row.status !== 'unchanged' || !entry) throw new MeetingError('這張通知單已變動，請到週中編排處理')
+  if (row.confirmedAt) throw new MeetingError('學生已確認收到，不必再發')
+  const member = await db.member.findFirst({ where: { id: entry.memberId, active: true, deletedAt: null }, select: { lineuid: true, lineNotificationsEnabled: true } })
+  if (!member?.lineuid || !member.lineNotificationsEnabled) throw new MeetingError('這位學生目前無法用 LINE 通知，請自行告知')
+  const token = entry.token || Date.now().toString(36) + Math.random().toString(36).slice(2, 6)
+  const notice: StudentNotice = { name: row.name, assistant: row.assistant, date: row.date, title: row.title, classNumber: 1, weekId, itemId: row.itemId }
+  const result = await lineRequest('push', { to: member.lineuid, messages: [studentNoticeFlex(notice, { ack: [ACK_PREFIX, weekId, key, token].join('|') })] }).catch(() => ({ accepted: false }))
+  if (!result.accepted) throw new MeetingError('LINE 發送失敗，請稍後再試')
+  // 發送期間學生可能按了「收到」：重讀最新紀錄再寫入，只補確認碼與重發時間。
+  const latest = await db.setting.findUnique({ where: { key: LOG_PREFIX + weekId } })
+  const next: SentLog = latest ? JSON.parse(latest.value) : log
+  const resentAt = now.toISOString()
+  if (next[key]?.memberId === entry.memberId && (!next[key].token || next[key].token === token)) {
+    next[key] = { ...next[key], token, resentAt }
+    await db.setting.update({ where: { key: LOG_PREFIX + weekId }, data: { value: JSON.stringify(next) } })
+  }
+  return { resentAt }
 }

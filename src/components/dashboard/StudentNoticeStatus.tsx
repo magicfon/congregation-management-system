@@ -8,10 +8,25 @@ import { displayDate } from '@/lib/student-notice-text'
 // 預設收合，只顯示標題與人數，點開才看名單（2026-11-28）。
 const unconfirmed = (row: NoticePlanRow) => row.status === 'unchanged' && !row.confirmedAt
 const handOver = (row: NoticePlanRow) => row.status === 'unreachable'
+const shortTime = (iso: string) => new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 
 export default function StudentNoticeStatus() {
   const [weeks, setWeeks] = useState<NoticeOverviewWeek[] | null>(null)
   const [error, setError] = useState('')
+  const [sending, setSending] = useState(''), [notes, setNotes] = useState<Record<string, string>>({})
+  // 未確認的學生再發一次同一張通知單（ADR-0151）。
+  async function resend(weekId: string, row: NoticePlanRow) {
+    const id = weekId + row.key
+    if (sending || !window.confirm(`再發一次通知單給${row.name}？`)) return
+    setSending(id); setNotes(n => ({ ...n, [id]: '' }))
+    try {
+      const res = await fetch('/api/admin/student-notices', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ weekId, key: row.key }) })
+      const value = await res.json()
+      if (!res.ok) throw new Error(value.error || '發送失敗')
+      setWeeks(ws => ws && ws.map(w => w.weekId !== weekId ? w : { ...w, rows: w.rows.map(r => r.key === row.key ? { ...r, resentAt: value.resentAt } : r) }))
+    } catch (e) { setNotes(n => ({ ...n, [id]: e instanceof Error ? e.message : '發送失敗' })) }
+    finally { setSending('') }
+  }
   useEffect(() => {
     const controller = new AbortController()
     void fetch('/api/admin/student-notices', { cache: 'no-store', signal: controller.signal }).then(async res => {
@@ -38,6 +53,11 @@ export default function StudentNoticeStatus() {
       <span className="font-medium">{row.name}</span>
       <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${handOver(row) ? 'bg-amber-500/15 text-amber-300' : 'bg-slate-500/15 text-mc-text/70'}`}>{handOver(row) ? `需自行轉交${row.reason ? `（${row.reason}）` : ''}` : '未確認'}</span>
       <span className="text-mc-text/70">{displayDate(row.date)}・{row.title}</span>
+      {unconfirmed(row) && <span className="ml-auto flex items-center gap-2">
+        {row.resentAt && <span className="text-xs text-mc-text/60">已重發 {shortTime(row.resentAt)}</span>}
+        <button type="button" disabled={!!sending} onClick={() => void resend(week.weekId, row)} className="min-h-9 rounded-lg border border-white/15 px-3 text-sm text-blue-200 hover:bg-white/5 disabled:opacity-40">{sending === week.weekId + row.key ? '發送中…' : '再發一次'}</button>
+      </span>}
+      {notes[week.weekId + row.key] && <p role="alert" className="basis-full text-xs text-red-300">{notes[week.weekId + row.key]}</p>}
     </li>)}</ul>}
     </div>
     </details>
