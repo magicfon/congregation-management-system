@@ -8,7 +8,7 @@
 .heading { font-size: 24px; font-weight: 700; margin: 35px 10px 0; }
 .chair { display: flex; justify-content: flex-end; align-items: center; min-height: 78px; padding-right: 35px; gap: 22px; font-size: 26px; color: red; }
 .chair small,.assignee small,.section small { font-size: 17px; color: #777; letter-spacing: 1px; }
-.chair span { min-width: 170px; }
+.chair > span { min-width: 170px; }
 .section { display: grid; grid-template-columns: 66% 34%; align-items: center; margin: 20px 0 6px; }
 .section h3 { color: white; font-size: 23px; padding: 4px 18px; font-weight: 600; }
 .section small { text-align: center; }
