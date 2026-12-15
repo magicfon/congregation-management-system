@@ -79,9 +79,16 @@ export function nextMidweekCheck(state: { month: string; completedAt: string | n
   if (next <= now) next.setUTCDate(next.getUTCDate() + 1)
   return next
 }
+// 基督徒的生活的詩歌固定在開始後 48 分鐘（19:30 → 8:18），下一個節目固定在 52 分鐘（8:22），不受前面節目長短影響（ADR-0153）。
+export const LIVING_SONG_OFFSET = 48
+export const AFTER_LIVING_SONG_OFFSET = 52
 export function timeline(meeting: Meeting) {
-  let time = Number(meeting.start.slice(0, 2)) * 60 + Number(meeting.start.slice(3))
-  return meeting.items.map(item => {
+  const start = Number(meeting.start.slice(0, 2)) * 60 + Number(meeting.start.slice(3))
+  const song = meeting.items.findIndex(item => item.section === 'living' && item.title.startsWith('唱'))
+  let time = start
+  return meeting.items.map((item, index) => {
+    if (song >= 0 && index === song) time = start + LIVING_SONG_OFFSET
+    if (song >= 0 && index === song + 1) time = start + AFTER_LIVING_SONG_OFFSET
     const at = `${Math.floor(time / 60) % 12 || 12}:${String(time % 60).padStart(2, '0')}`
     time += item.minutes + item.counsel
     return { ...item, at }
