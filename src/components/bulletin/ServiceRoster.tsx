@@ -6,6 +6,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import ServiceDutyIcon from './ServiceDutyIcon'
 import RosterName from './RosterName'
 import ServiceRosterGrid from './ServiceRosterGrid'
+import SaveCheckDialog, { checkBeforeSave, type SaveIssue } from './ServiceSaveCheck'
 import useRosterIdentity from './useRosterIdentity'
 import type { SyncStatus, SyncWeek } from '@/lib/service-roster-sync-plan'
 import { serviceRoles, qualifiedRoles, qualifies, assignmentConflicts, addDays, dateDay, weekLabel, type ServicePersonData, type ServiceRole, type ServiceWeekData, type Assignments } from '@/lib/service-roster'
@@ -33,6 +34,8 @@ export default function ServiceRoster({ management = false }: { management?: boo
   const [createDate, setCreateDate] = useState('')
   const [view, setView] = useState<'grid' | 'week'>('grid')
   const [gridDirty, setGridDirty] = useState(false)
+  const [checking, setChecking] = useState<{ issues: SaveIssue[]; unread: boolean } | null>(null)
+  const [verifying, setVerifying] = useState(false)
   const onGridDirty = useCallback((value: boolean) => setGridDirty(value), [])
   const grid = canManage && view === 'grid'
   const today = dateDay(new Date())
@@ -96,6 +99,21 @@ export default function ServiceRoster({ management = false }: { management?: boo
       setNotice(`已補 ${result.filled} 項，儲存後才發布。${(result.warnings as string[]).join('；')}`)
     } catch {}
   }
+  function storeWeek(confirmed: boolean) {
+    setChecking(null)
+    void act({ action: 'week', startDate: selected, note, stopped, assignments: draft, confirmed }).catch(() => {})
+  }
+  // 單週儲存同樣先做防呆檢查（ADR-0158）。
+  async function submitWeek() {
+    if (!week || !data) return
+    setVerifying(true)
+    try {
+      const edited = { ...week, note, stopped, assignments: draft }
+      const result = await checkBeforeSave([edited], data.people ?? [], data.weeks.map(w => w.startDate === selected ? edited : w))
+      if (result.issues.length) setChecking(result)
+      else storeWeek(false)
+    } finally { setVerifying(false) }
+  }
   const warnings = canManage && week ? [
     ...assignmentConflicts(editing ? draft : week.assignments),
     ...Object.entries(editing ? draft : week.assignments).filter(([role, value]) => { const p = data?.people?.find(p => p.id === value!.personId); return !p?.enabled || !qualifies(p, role as ServiceRole, data?.people ?? []) }).map(([role, value]) => `${value!.name}的${serviceRoles.find(r => r.id === role)!.label}資格待確認`),
@@ -142,7 +160,8 @@ export default function ServiceRoster({ management = false }: { management?: boo
             })}</dl></section>)}
           </fieldset>
         </>}
-        {editing && <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} disabled={busy || stopped} onClick={() => void preview()}>自動補空缺</button><button type="button" className="min-h-12 rounded-lg bg-blue-500 px-4 text-base text-white disabled:opacity-40" disabled={busy || !dirty} onClick={() => void act({ action: 'week', startDate: selected, note, stopped, assignments: draft }).catch(() => {})}>{busy ? '處理中…' : '儲存並發布'}</button></div>}
+        {editing && <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} disabled={busy || stopped} onClick={() => void preview()}>自動補空缺</button><button type="button" className="min-h-12 rounded-lg bg-blue-500 px-4 text-base text-white disabled:opacity-40" disabled={busy || verifying || !dirty} onClick={() => void submitWeek()}>{busy ? '處理中…' : verifying ? '檢查中…' : '儲存並發布'}</button></div>}
+        {checking && <SaveCheckDialog issues={checking.issues} unread={checking.unread} busy={busy} onBack={() => setChecking(null)} onConfirm={() => storeWeek(true)} />}
         {canManage && warnings.length > 0 && <details className="text-base text-mc-text/60"><summary className="cursor-pointer py-2">{warnings.length} 項資格／兼任提醒</summary><ul className="space-y-1 py-2">{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
       </>}
       </>}

@@ -51,8 +51,8 @@ export function conflictRoles(assignments: Assignments) {
 
 // 只看資格，沒有「不可安排」：名單上的人一律可排（ADR-0105）。
 export function effectiveEnabled() { return true }
-// allowConflicts：從 Google Sheet 匯入時照實收下重複，只在畫面標紅提醒（ADR-0157）。
-export function validateAssignments(value: unknown, previous: Assignments, people: ServicePersonData[], { allowConflicts = false } = {}): Assignments {
+// allowConflicts：Google Sheet 匯入照實收下重複（ADR-0157）；管理員看過儲存前檢查並確認後也可存（ADR-0158）。
+export function validateAssignments(value: unknown, previous: Assignments, people: ServicePersonData[], { allowConflicts = false, allowUnqualified = false } = {}): Assignments {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RosterError('安排格式錯誤')
   const result: Assignments = {}
   for (const [key, assignment] of Object.entries(value)) {
@@ -63,7 +63,7 @@ export function validateAssignments(value: unknown, previous: Assignments, peopl
     if (previous[role]?.personId === assignment.personId) { result[role] = previous[role]; continue }
     const person = people.find(p => p.id === assignment.personId)
     const label = serviceRoles.find(r => r.id === role)!.label
-    if (!person || !qualifies(person, role, people)) throw new RosterError(`${label}人選尚未具備資格`)
+    if (!person || (!allowUnqualified && !qualifies(person, role, people))) throw new RosterError(`${label}人選尚未具備資格`)
     result[role] = { personId: person.id, name: person.name }
   }
   if (allowConflicts) return result
@@ -157,4 +157,18 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
     reasons.push({ role, personId: p.id, name: p.name, reason: parts.join('；'), fallback: s.broken.length > 0 })
   })
   return { assignments, filled, reasons, warnings: roles.filter(role => !assignments[role]).map(role => `${serviceRoles.find(r => r.id === role)!.label}：沒有可用人選`) }
+}
+
+// 儲存前防呆檢查：兼任重複、資格不符、五項輪值同週有節目委派或上週做過同類（ADR-0158）。
+export function saveChecks(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[], programs: ProgramDuties = {}): string[] {
+  if (week.stopped) return []
+  const label = (role: ServiceRole) => serviceRoles.find(r => r.id === role)!.label
+  const entries = Object.entries(week.assignments) as [ServiceRole, Assignment][]
+  const lastWeek = history.find(w => !w.stopped && w.startDate === addDays(week.startDate, -7))
+  return [
+    ...assignmentConflicts(week.assignments),
+    ...entries.filter(([role, a]) => { const p = people.find(p => p.id === a.personId); return !p || !qualifies(p, role, people) }).map(([role, a]) => `${a.name}沒有${label(role)}資格`),
+    ...entries.filter(([role, a]) => autoRoles.includes(role) && programs[a.personId]?.length).map(([role, a]) => `${a.name}本週有${programs[a.personId].join('、')}，又排${label(role)}`),
+    ...entries.filter(([role, a]) => autoRoles.includes(role) && Object.entries(lastWeek?.assignments ?? {}).some(([r, b]) => autoRoles.includes(r as ServiceRole) && roleCategory(r as ServiceRole) === roleCategory(role) && b!.personId === a.personId)).map(([role, a]) => `${a.name}上週也做${categoryLabel(role)}`),
+  ]
 }

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import ServiceDutyIcon from './ServiceDutyIcon'
+import SaveCheckDialog, { checkBeforeSave, type SaveIssue } from './ServiceSaveCheck'
 import { serviceRoles, autoRoles, qualifies, conflictRoles, fillServiceVacancies, type Assignments, type FillReason, type ProgramDuties, type ServicePersonData, type ServiceRole, type ServiceWeekData } from '@/lib/service-roster'
 
 // 管理頁一覽表：每列一週、每欄一職務，格內直接選人，多週一起儲存（ADR-0079）。
@@ -15,6 +16,8 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
   const [reasons, setReasons] = useState<{ week: string; items: FillReason[] }[]>([])
   const [loading, setLoading] = useState(false)
   const [picking, setPicking] = useState<Set<string> | null>(null)
+  const [checking, setChecking] = useState<{ issues: SaveIssue[]; unread: boolean } | null>(null)
+  const [verifying, setVerifying] = useState(false)
   useEffect(() => { setDrafts({}); setNotice(''); setReasons([]); setPicking(null) }, [revision])
   const changed = weeks.filter(w => drafts[w.startDate] && !sameAssignments(drafts[w.startDate], w.assignments))
   useEffect(() => { onDirtyChange(changed.length > 0) }, [changed.length, onDirtyChange])
@@ -66,8 +69,19 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
     const fallback = explained.reduce((n, w) => n + w.items.filter(i => i.fallback).length, 0)
     setNotice([filled ? `已補 ${filled} 格（藍框），儲存後才發布。${fallback ? `其中 ${fallback} 格排不出更合適的人，理由以黃字標示。` : ''}` : '選的週次沒有可自動補的空缺。', ...extra].join(' '))
   }
-  function submit() {
-    void save({ action: 'weeks', weeks: changed.map(w => ({ startDate: w.startDate, note: w.note, stopped: w.stopped, assignments: drafts[w.startDate] })) }).catch(() => {})
+  function store(confirmed: boolean) {
+    setChecking(null)
+    void save({ action: 'weeks', confirmed, weeks: changed.map(w => ({ startDate: w.startDate, note: w.note, stopped: w.stopped, assignments: drafts[w.startDate] })) }).catch(() => {})
+  }
+  // 按儲存先做防呆檢查，有問題跳出確認，沒問題直接存（ADR-0158）。
+  async function submit() {
+    setVerifying(true)
+    try {
+      const history = weeks.map(w => ({ ...w, assignments: current(w) }))
+      const result = await checkBeforeSave(history.filter(w => changed.some(c => c.startDate === w.startDate)), people, history)
+      if (result.issues.length) setChecking(result)
+      else store(false)
+    } finally { setVerifying(false) }
   }
 
   return <section aria-labelledby="roster-grid-title" className="space-y-3">
@@ -157,9 +171,10 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
       <span className="text-base">{changed.length} 週有修改，尚未發布</span>
       <div className="flex gap-2">
         <button type="button" className={button} disabled={busy} onClick={() => { setDrafts({}); setNotice(''); setReasons([]) }}>捨棄</button>
-        <button type="button" className="min-h-12 rounded-lg bg-blue-500 px-4 text-base text-white disabled:opacity-40" disabled={busy} onClick={submit}>{busy ? '處理中…' : '儲存並發布'}</button>
+        <button type="button" className="min-h-12 rounded-lg bg-blue-500 px-4 text-base text-white disabled:opacity-40" disabled={busy || verifying} onClick={() => void submit()}>{busy ? '處理中…' : verifying ? '檢查中…' : '儲存並發布'}</button>
       </div>
     </div>}
+    {checking && <SaveCheckDialog issues={checking.issues} unread={checking.unread} busy={busy} onBack={() => setChecking(null)} onConfirm={() => store(true)} />}
   </section>
 }
 

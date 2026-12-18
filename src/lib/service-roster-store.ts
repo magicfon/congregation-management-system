@@ -59,7 +59,9 @@ export async function editServiceRoster(db: PrismaClient, body: Record<string, u
       if (week.stopped && !week.note.trim()) throw new RosterError('停排週請填原因')
       const previous = await tx.serviceWeek.findUnique({ where: { startDate: week.startDate } })
       if (create === Boolean(previous)) throw new RosterError(previous ? '這個週次已存在' : '找不到週次')
-      const assignments = validateAssignments(week.assignments, (previous?.assignments ?? {}) as Assignments, people)
+      // 管理員看過儲存前檢查並按「仍要儲存」才放寬（ADR-0158）。
+      const force = body.confirmed === true
+      const assignments = validateAssignments(week.assignments, (previous?.assignments ?? {}) as Assignments, people, { allowConflicts: force, allowUnqualified: force })
       const data = { startDate: week.startDate, endDate: addDays(week.startDate, 6), stopped: week.stopped, note: week.note.trim(), assignments: json(assignments) }
       if (previous) await tx.serviceWeek.update({ where: { startDate: week.startDate }, data })
       else await tx.serviceWeek.create({ data })
