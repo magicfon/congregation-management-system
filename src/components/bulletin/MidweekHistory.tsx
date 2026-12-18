@@ -1,26 +1,16 @@
 'use client'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { HistoryEntry } from '@/lib/midweek-history'
+import { useEffect, useMemo, useState } from 'react'
+import { loadMidweekHistory, useMidweekHistory } from './useMidweekHistory'
 
 const short = (date: string) => `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`
 const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
 
 // 委派紀錄查詢欄（固定在畫面右下角，捲到哪一週都看得到）：輸入姓名，或點節目表上的姓名欄自動切換，列出此人的週中委派與搭檔（ADR-0156）。
 export default function MidweekHistory({ members }: { members: { id: string; name: string }[] }) {
-  const [entries, setEntries] = useState<HistoryEntry[] | null>(null), [error, setError] = useState('')
+  const { entries, error } = useMidweekHistory()
   const [name, setName] = useState('')
-  const fetchedAt = useRef(0)
-  const load = useCallback(() => {
-    if (Date.now() - fetchedAt.current < 15000) return
-    fetchedAt.current = Date.now()
-    fetch('/api/midweek/manage?history=1', { cache: 'no-store' }).then(async response => {
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || '讀取失敗')
-      setEntries(data.entries); setError('')
-    }).catch(e => { fetchedAt.current = 0; setError((e as Error).message) })
-  }, [])
+  const load = loadMidweekHistory
   useEffect(() => {
-    load()
     const pick = (event: Event) => {
       const target = event.target
       if (!(target instanceof HTMLInputElement) || !target.hasAttribute('data-member-name')) return

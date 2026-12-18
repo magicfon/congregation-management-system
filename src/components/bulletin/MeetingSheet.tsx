@@ -4,6 +4,7 @@ import { isCancelled, sectionColors, sectionNames, timeline, type Meeting, type 
 import styles from './MeetingSheet.module.css'
 import { useSheetGestures } from './useSheetGestures'
 import { useMemberNameCheck } from './useMemberNameCheck'
+import { pairCount, useMidweekHistory } from './useMidweekHistory'
 import { fieldKey, revisionTags, versionColor, type Marks, type Palette } from '@/lib/midweek-versions'
 export const markColor = (value: Highlight) => value === 'yellow' ? '#ffff00' : value === 'green' ? '#00ff00' : undefined
 type Editor = {
@@ -21,6 +22,12 @@ function NameField({ value, label, onChange, members }: { value: string; label: 
   return <>{check.dialog}<input aria-label={label} data-member-name list={focused ? 'meeting-members' : undefined} onFocus={() => setFocused(true)} onBlur={e => { setFocused(false); check.onBlur(e) }} className={styles.nameField} value={value} placeholder="姓名" style={{ width: `${Math.max(2, Array.from(value || '姓名').length) + (focused ? 1.8 : .05)}em` }} onChange={e => onChange(e.target.value)} /></>
 }
 type Dates = Record<number, string | null>
+// 編排時學生與助手在其他週搭配過，就在姓名下標「近期搭配過 N 次」（ADR-0156）。只在編排畫面載入紀錄。
+function PairHint({ person, assistant, date }: { person: string; assistant: string; date: string }) {
+  const { entries } = useMidweekHistory()
+  const count = pairCount(entries, person, assistant, date)
+  return count ? <span className={styles.pairHint}>近期搭配過 {count} 次</span> : null
+}
 function SheetContent({ meeting, editor, marks, palette = {}, dates }: { meeting: Meeting; editor?: Editor; marks?: Marks; palette?: Palette; dates?: Dates }) {
   const background = (key: string, legacy?: Highlight) => marks ? versionColor(marks[key] || 0, palette) : markColor(legacy || '')
   const name = (value: string, key: string) => value || (marks?.[key] ? '待安排' : '')
@@ -43,6 +50,7 @@ function SheetContent({ meeting, editor, marks, palette = {}, dates }: { meeting
             {((editor && (row.role || (!row.title.startsWith('唱') && !/^(開場白|結語)/.test(row.title)))) || row.person || row.assistant || marks?.[fieldKey(row.id, 'person')] || marks?.[fieldKey(row.id, 'assistant')]) && <>
               [<span style={{ background: background(fieldKey(row.id, 'person'), row.personHighlight) }}>{editor ? <NameField value={row.person} label={`${index + 1} 負責人／學生`} members={editor.members} onChange={person => editor.itemChange(index, { person })} /> : name(row.person, fieldKey(row.id, 'person'))}</span>
               {(row.assistant || /助手|朗讀員/.test(row.role) || marks?.[fieldKey(row.id, 'assistant')]) && <>/<span style={{ background: background(fieldKey(row.id, 'assistant'), row.personHighlight) }}>{editor ? <NameField value={row.assistant} label={`${index + 1} 助手`} members={editor.members} onChange={assistant => editor.itemChange(index, { assistant })} /> : name(row.assistant, fieldKey(row.id, 'assistant'))}</span></>}]
+              {editor && row.person.trim() && row.assistant.trim() && <PairHint person={row.person} assistant={row.assistant} date={meeting.date} />}
             </>}
           </span></div>
           {editor && <button type="button" aria-label={`${index + 1} 節目設定`} className={styles.rowSettings} onClick={() => editor.settings(index)}>⋯</button>}
