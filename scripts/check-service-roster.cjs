@@ -35,7 +35,7 @@ async function main() {
   const exclusion = service.fillServiceVacancies(week('2026-10-05', { host: assignment('flex') }), people, []);
   assert.equal(exclusion.assignments.micB, undefined, 'Fixed duties block equipment assignments');
   const inactive = service.fillServiceVacancies(week(), [person('inactive', service.autoRoles, { enabled: false }), person('unlinked', service.autoRoles, { memberId: null })], []);
-  assert.equal(inactive.filled, 1, 'Unlinked people can serve (ADR-0105)'); assert.equal(inactive.assignments.micA?.personId ?? Object.values(inactive.assignments)[0].personId, 'unlinked'); assert.equal(inactive.warnings.length, 4);
+  assert.equal(inactive.filled, 1, 'Unlinked people can serve (ADR-0105)'); assert.equal(inactive.assignments.micA?.personId ?? Object.values(inactive.assignments)[0].personId, 'unlinked'); assert.equal(inactive.warnings.length, 7);
   assert.equal(service.fillServiceVacancies(week('2026-10-05', {}, { stopped: true }), people, []).filled, 0);
   const pool = [person('recent', ['micA']), person('fresh', ['micA'])];
   const lastWeek = [week('2026-09-28', { micB: assignment('recent') })];
@@ -58,6 +58,13 @@ async function main() {
   const scarce = service.fillServiceVacancies(week('2026-10-05', { micB: assignment('x'), stage: assignment('y'), video: assignment('z') }), [person('flex', ['micA', 'audio']), person('a1', ['audio']), person('m1', ['micA']), person('m2', ['micA'])], [week('2026-08-31', { audio: assignment('a1'), micA: assignment('m1'), micB: assignment('m2') })]);
   assert.equal(scarce.assignments.audio.personId, 'flex', 'Multi-qualified people go to the scarcer duty');
   assert.match(scarce.reasons.find(r => r.role === 'audio').reason, /音響只有 2 人可排/);
+  const hosts = [person('h1', ['host', 'backup']), person('h2', ['host', 'backup']), person('h3', ['host', 'backup']), person('door', ['attendant'])];
+  const hostWeek = service.fillServiceVacancies(week('2026-10-05', { watchtower: assignment('h1') }), hosts, [week('2026-09-28', { host: assignment('h2') })]);
+  assert.equal(hostWeek.assignments.attendant.personId, 'door', 'Attendant is filled too');
+  assert.notEqual(hostWeek.assignments.host.personId, hostWeek.assignments.backup.personId, 'Host and backup must differ');
+  assert.equal(hostWeek.assignments.host.personId, 'h1', 'Host may also read the Watchtower (ADR-0157) and last week host is avoided');
+  const backupTaken = service.fillServiceVacancies(week('2026-10-05', { backup: assignment('h1') }), [person('h1', ['host'])], []);
+  assert.equal(backupTaken.assignments.host, undefined, 'The backup cannot also be the host');
   const valid = service.validateAssignments({ micA: { personId: 'onlyA', name: 'forged' } }, {}, people);
   assert.equal(valid.micA.name, 'onlyA');
   assert.throws(() => service.validateAssignments({ micB: assignment('onlyA') }, {}, people), /資格/);

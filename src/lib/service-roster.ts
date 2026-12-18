@@ -11,6 +11,8 @@ export type Assignments = Partial<Record<ServiceRole, Assignment>>
 export type ServiceWeekData = { startDate: string; endDate: string; stopped: boolean; note: string; assignments: Assignments }
 export type ServicePersonData = { id: string; name: string; memberId: string | null; enabled: boolean; roles: ServiceRole[] }
 export const autoRoles: ServiceRole[] = ['micA', 'micB', 'stage', 'video', 'audio']
+// 自動補空缺會排的職務：招待三項加上五項輪值（ADR-0161）。autoRoles 仍代表不能兼任其他職務的五項。
+export const fillRoles: ServiceRole[] = ['host', 'backup', 'attendant', ...autoRoles]
 // 守望台朗讀與週中主席／朗讀人人都能排，不用設定資格（ADR-0104）；招待三項改回可設定資格（ADR-0159）。
 export const openRoles: ServiceRole[] = ['watchtower', 'chair', 'reader']
 export const qualifiedRoles = serviceRoles.filter(role => !openRoles.includes(role.id))
@@ -87,20 +89,22 @@ const categoryLabel = (role: ServiceRole) => roleCategory(role) === 'mic' ? '麥
 export function fillServiceVacancies(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[], programs: ProgramDuties = {}) {
   if (week.stopped) return { assignments: week.assignments, warnings: ['本週停排'], filled: 0, reasons: [] as FillReason[] }
   const assignments = { ...week.assignments }
-  const roles = autoRoles.filter(role => !assignments[role])
-  const used = new Set(Object.entries(assignments).filter(([role]) => role !== 'backup').map(([, value]) => value!.personId))
-  const candidates = people.filter(p => p.enabled && !used.has(p.id)).sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'))
+  const roles = fillRoles.filter(role => !assignments[role])
+  const candidates = people.filter(p => p.enabled).sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'))
+  // 只排有勾資格、且不會和本週已排職務重複的人；招待當值與替補招待不能同一人（ADR-0161）。
+  const eligible = (person: ServicePersonData, role: ServiceRole) => person.roles.includes(role)
+    && !(Object.entries(week.assignments) as [ServiceRole, Assignment][]).some(([other, a]) => a.personId === person.id && (conflictRoles({ [other]: a, [role]: a }).size > 0 || (other === 'host' && role === 'backup') || (other === 'backup' && role === 'host')))
   const before = history.filter(w => !w.stopped && w.startDate < week.startDate)
   // 人少的職務優先：有多種資格的人，每多一種比這項更少人可排的職務，加 20 分（ADR-0155 修訂）。
-  const poolSize = (category: string) => people.filter(p => p.enabled && p.roles.some(r => autoRoles.includes(r) && roleCategory(r) === category)).length
-  const categories = (person: ServicePersonData) => [...new Set(person.roles.filter(r => autoRoles.includes(r)).map(roleCategory))]
+  const poolSize = (category: string) => people.filter(p => p.enabled && p.roles.some(r => fillRoles.includes(r) && roleCategory(r) === category)).length
+  const categories = (person: ServicePersonData) => [...new Set(person.roles.filter(r => fillRoles.includes(r)).map(roleCategory))]
   const scarcer = (person: ServicePersonData, role: ServiceRole) => categories(person).filter(c => poolSize(c) < poolSize(roleCategory(role)))
   const stats = (person: ServicePersonData, role: ServiceRole) => {
     let same = 0, total = 0, last = Infinity
     for (const previous of before) {
       const distance = Math.round((Date.parse(week.startDate) - Date.parse(previous.startDate)) / 604800000)
       for (const [key, value] of Object.entries(previous.assignments) as [ServiceRole, Assignment][]) {
-        if (!autoRoles.includes(key) || value.personId !== person.id) continue
+        if (!fillRoles.includes(key) || value.personId !== person.id) continue
         last = roleCategory(key) === roleCategory(role) ? Math.min(last, distance) : last
         // 輪替負擔只算最近 12 週（ADR-0155 修訂）。
         if (distance > 12) continue
@@ -121,7 +125,7 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
     graph[from].push({ to, reverse: graph[to].length, capacity: 1, cost: value })
     graph[to].push({ to: from, reverse: graph[from].length - 1, capacity: 0, cost: -value })
   }
-  roles.forEach((role, i) => { add(0, i + 1, 0); candidates.forEach((p, j) => { if (p.roles.includes(role)) add(i + 1, 1 + roles.length + j, cost(p, role)) }) })
+  roles.forEach((role, i) => { add(0, i + 1, 0); candidates.forEach((p, j) => { if (eligible(p, role)) add(i + 1, 1 + roles.length + j, cost(p, role)) }) })
   candidates.forEach((_, j) => add(1 + roles.length + j, end, 0))
   let filled = 0
   while (true) {
@@ -142,12 +146,12 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
     if (!selected) return
     const p = candidates[selected.to - 1 - roles.length], s = stats(p, role)
     assignments[role] = { personId: p.id, name: p.name }
-    const pool = candidates.filter(c => c.roles.includes(role)).length
+    const pool = candidates.filter(c => eligible(c, role)).length
     const parts = [`${pool} 位有資格可排`]
     if (s.broken.includes('program')) parts.push(`本週有${programs[p.id].join('、')}，其他人都排不開才排`)
     if (s.broken.includes('lastWeek') || s.broken.includes('twoWeeks')) parts.push(`${s.last === 1 ? '上週' : '兩週前'}剛做過${categoryLabel(role)}，其他人都排不開才排`)
     parts.push(s.same ? `近 12 週做過${categoryLabel(role)} ${s.same} 次${s.last > 2 ? `，上次在 ${s.last} 週前` : ''}` : `近 12 週沒做過${categoryLabel(role)}`)
-    parts.push(`近 12 週這五項合計 ${s.total} 次`)
+    parts.push(`近 12 週自動排的職務合計 ${s.total} 次`)
     const others = categories(p).filter(c => c !== roleCategory(role))
     if (others.length) {
       const less = scarcer(p, role)

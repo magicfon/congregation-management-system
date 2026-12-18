@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import ServiceDutyIcon from './ServiceDutyIcon'
 import SaveCheckDialog, { checkBeforeSave, type SaveIssue } from './ServiceSaveCheck'
-import { serviceRoles, autoRoles, qualifies, conflictRoles, fillServiceVacancies, type Assignments, type FillReason, type ProgramDuties, type ServicePersonData, type ServiceRole, type ServiceWeekData } from '@/lib/service-roster'
+import { serviceRoles, fillRoles, qualifies, conflictRoles, fillServiceVacancies, type Assignments, type FillReason, type ProgramDuties, type ServicePersonData, type ServiceRole, type ServiceWeekData } from '@/lib/service-roster'
 
 // 管理頁一覽表：每列一週、每欄一職務，格內直接選人，多週一起儲存（ADR-0079）。
 export default function ServiceRosterGrid({ weeks, people, revision, today, busy, save, openWeek, onDirtyChange }: {
@@ -36,7 +36,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
     })
     setNotice('')
   }
-  const vacancies = (w: ServiceWeekData) => autoRoles.filter(role => !current(w)[role]).length
+  const vacancies = (w: ServiceWeekData) => fillRoles.filter(role => !current(w)[role]).length
   // 可選擇要補的週次：本週起、未停排、還有空缺的週（ADR-0155）。
   const fillable = weeks.filter(w => !w.stopped && w.endDate >= today && vacancies(w) > 0)
   // 在一覽表每週左邊勾選要補的週（ADR-0155 修訂）；補完或不再有空缺的週自動不算。
@@ -91,7 +91,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
       <h2 id="roster-grid-title" className="text-lg font-semibold">一覽表 <span className="text-base font-normal text-mc-text/60">{shown.length} 週<span className="lg:hidden"> · 可左右滑動</span></span></h2>
       <div className="flex flex-wrap gap-2">
         {past.length > 0 && <button type="button" className={button} onClick={() => setShowPast(value => !value)}>{showPast ? '隱藏過去週次' : `顯示過去 ${past.length} 週`}</button>}
-        <button type="button" className={button} disabled={busy || loading || chosen.size === 0} title={`在下方週次勾選要補的週，補其中的${autoRoles.map(r => serviceRoles.find(role => role.id === r)!.label).join('、')}空缺`} onClick={() => { void autofill(chosen) }}>{loading ? '讀取委派中…' : chosen.size ? `自動補勾選的 ${chosen.size} 週` : '自動補空缺（先勾週次）'}</button>
+        <button type="button" className={button} disabled={busy || loading || chosen.size === 0} title={`在下方週次勾選要補的週，補其中的${fillRoles.map(r => serviceRoles.find(role => role.id === r)!.label).join('、')}空缺`} onClick={() => { void autofill(chosen) }}>{loading ? '讀取委派中…' : chosen.size ? `自動補勾選的 ${chosen.size} 週` : '自動補空缺（先勾週次）'}</button>
       </div>
     </div>
     {notice && <p role="status" className="text-base text-blue-300">{notice}</p>}
