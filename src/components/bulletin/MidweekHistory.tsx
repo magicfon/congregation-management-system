@@ -24,14 +24,18 @@ export default function MidweekHistory({ members }: { members: { id: string; nam
   const mine = useMemo(() => entries?.filter(entry => entry.name === name.trim()) ?? [], [entries, name])
   const now = today()
   const past = mine.filter(entry => entry.date < now), upcoming = mine.filter(entry => entry.date >= now)
+  // 由上到下依離今天的天數由近到遠（不分過去或未來）。
+  const distance = (date: string) => Math.abs(Date.parse(date) - Date.parse(now))
+  const nearest = [...mine].sort((a, b) => distance(a.date) - distance(b.date) || a.date.localeCompare(b.date))
   const partners = useMemo(() => {
     const map = new Map<string, { count: number; last: string }>()
     for (const entry of mine) if (entry.partner) {
       const current = map.get(entry.partner)
-      map.set(entry.partner, { count: (current?.count ?? 0) + 1, last: current && current.last > entry.date ? current.last : entry.date })
+      map.set(entry.partner, { count: (current?.count ?? 0) + 1, last: current && distance(current.last) <= distance(entry.date) ? current.last : entry.date })
     }
-    return [...map].sort((a, b) => b[1].count - a[1].count || b[1].last.localeCompare(a[1].last))
-  }, [mine])
+    return [...map].sort((a, b) => distance(a[1].last) - distance(b[1].last) || a[1].last.localeCompare(b[1].last))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mine, now])
   const brief = !name.trim() ? '' : !entries ? '' : mine.length ? `${name.trim()}：${mine.length} 次${past[0] ? `，上次 ${short(past[0].date)}` : ''}` : `${name.trim()}：沒有紀錄`
   return <details className="fixed inset-x-3 bottom-3 z-30 rounded-xl border border-white/15 bg-mc-bg px-4 shadow-2xl md:left-auto md:right-6 md:w-[28rem]">
     <summary className="cursor-pointer py-3 text-sm"><span className="font-semibold">委派紀錄</span>{brief && <span className="ml-2 text-mc-text/70">{brief}</span>}</summary>
@@ -51,7 +55,7 @@ export default function MidweekHistory({ members }: { members: { id: string; nam
         </div>}
         <table className="w-full text-left text-sm">
           <thead className="text-mc-text/60"><tr><th className="py-1 pr-3 font-normal">日期</th><th className="py-1 pr-3 font-normal">節目</th><th className="py-1 pr-3 font-normal">角色</th><th className="py-1 font-normal">搭檔</th></tr></thead>
-          <tbody>{mine.map((entry, index) => <tr key={`${entry.week}-${index}`} className={`border-t border-white/5 ${entry.date >= now ? 'text-blue-300' : ''}`}>
+          <tbody>{nearest.map((entry, index) => <tr key={`${entry.week}-${index}`} className={`border-t border-white/5 ${entry.date >= now ? 'text-blue-300' : ''}`}>
             <td className="whitespace-nowrap py-1 pr-3">{short(entry.date)}{entry.date.slice(0, 4) !== now.slice(0, 4) && <span className="text-mc-text/50"> ’{entry.date.slice(2, 4)}</span>}{entry.draft && <span className="ml-1 rounded bg-white/10 px-1 text-xs">草稿</span>}</td>
             <td className="py-1 pr-3">{entry.title}</td><td className="whitespace-nowrap py-1 pr-3">{entry.role}</td><td className="py-1">{entry.partner || '—'}</td>
           </tr>)}</tbody>
