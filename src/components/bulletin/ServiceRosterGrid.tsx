@@ -166,7 +166,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
         })}</tbody>
       </table>
     </div>
-    <p className="text-sm text-mc-text/60">藍框為尚未儲存的修改，黃字為兼任重複或資格待確認。點日期可設定停排與備註。</p>
+    <p className="text-sm text-mc-text/60">藍框為尚未儲存的修改，黃字為兼任重複或資格待確認。點日期可設定停排與備註。週中主席、週中朗讀、守望台朗讀在同步時以節目表為準自動帶入。</p>
     {changed.length > 0 && <div className="sticky bottom-3 z-40 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-400/40 bg-mc-card p-3 shadow-lg">
       <span className="text-base">{changed.length} 週有修改，尚未發布</span>
       <div className="flex gap-2">

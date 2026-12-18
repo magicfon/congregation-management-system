@@ -54,3 +54,35 @@ export async function serviceProgramDuties(db: PrismaClient, now = new Date(), l
   }
   return { weeks, notices: talkRows ? [] : ['公眾演講秩序表暫時讀不到，這次沒有檢查公眾演講的委派。'] }
 }
+
+export type ProgramRosterNames = Record<string, Partial<Record<'chair' | 'reader' | 'watchtower', string>>>
+// 服務安排的週中主席、週中朗讀、守望台朗讀以節目表為準（ADR-0160）：
+// 週中用已發布的節目表（主席、會眾研經班朗讀），守望台朗讀用公眾演講秩序表的「誦讀」欄。
+// 空字串代表節目表明示沒有（取消聚會、寫「沒有朗讀」），要清空；沒有資料的週次不在結果裡，維持原安排。
+export async function programRosterNames(db: PrismaClient, now = new Date(), loadTalkRows: () => Promise<string[][]> = fetchPublicTalkRows): Promise<ProgramRosterNames> {
+  const monday = mondayOf(taipeiDate(now))
+  const [records, talkRows] = await Promise.all([
+    db.setting.findMany({ where: { key: { startsWith: 'midweek:record:' } } }),
+    loadTalkRows().catch(() => null),
+  ])
+  const weeks: ProgramRosterNames = {}
+  for (const row of records) {
+    let record: MeetingRecord
+    try { record = JSON.parse(row.value) as MeetingRecord } catch { continue }
+    const meeting = record.published
+    if (!meeting?.date) continue
+    const week = mondayOf(meeting.date)
+    if (week < monday) continue
+    if (isCancelled(meeting)) { weeks[week] = { ...weeks[week], chair: '', reader: '' }; continue }
+    const study = (meeting.items ?? []).find(item => /研經/.test(item.title))
+    const reader = (study?.assistant ?? '').trim()
+    weeks[week] = { ...weeks[week], chair: (meeting.chair ?? '').trim(), ...(study ? { reader: /沒有|無/.test(reader) ? '' : reader } : {}) }
+  }
+  if (talkRows) for (const row of datedPublicTalkRows(talkRows, monday)) {
+    if (row.kind !== 'talk') continue
+    const week = mondayOf(row.date), name = sheetName(row.row[TALK_COL.reader])
+    if (week < monday || !name || weeks[week]?.watchtower) continue
+    weeks[week] = { ...weeks[week], watchtower: name }
+  }
+  return weeks
+}

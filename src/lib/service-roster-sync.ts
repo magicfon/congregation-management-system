@@ -2,6 +2,7 @@ import type { PrismaClient, Prisma } from '@prisma/client'
 import { effectiveEnabled, serviceRoles, validateAssignments, type Assignments, type ServicePersonData, type ServiceWeekData } from './service-roster'
 import { readRosterSheet, writeRosterSheet } from './service-roster-sheet'
 import { taipeiDate } from './google-sheets'
+import { programRosterNames, type ProgramRosterNames } from './service-roster-programs'
 import { emptySyncState, fromLocal, planWeek, sameWeek, SyncError, type SyncState, type SyncStatus, type SyncWeek, type Resolution } from './service-roster-sync-plan'
 const key = 'service_roster_sheet_sync_v1'
 function decode(value?: string): SyncState { return value ? JSON.parse(value) : emptySyncState() }
@@ -23,8 +24,17 @@ export function importedAssignments(target: SyncWeek, previous: Assignments, peo
   try { return validateAssignments(assignments, previous, people, { allowConflicts: true, allowUnqualified: true }) }
   catch (error) { throw new SyncError(`${target.startDate}：${error instanceof Error ? error.message : '人員資格不符'}`) }
 }
+// 週中主席、週中朗讀、守望台朗讀以節目表為準，套到本站、Google 與上次基準三方再比對（ADR-0160）。
+export function withProgram(week: SyncWeek, names?: ProgramRosterNames[string]): SyncWeek {
+  if (!names || week.stopped) return week
+  const next = { ...week.names }
+  for (const [role, name] of Object.entries(names)) { if (name) next[role as keyof typeof next] = name; else delete next[role as keyof typeof next] }
+  return { ...week, names: next }
+}
 export async function syncServiceRoster(db: PrismaClient, resolution?: Resolution): Promise<SyncStatus> {
   try {
+    // 交易外先讀節目表，避免公眾演講秩序表拖長交易。
+    const programs = await programRosterNames(db).catch(() => ({} as ProgramRosterNames))
     return await db.$transaction(async tx => {
       const locks = await tx.$queryRaw<{ locked: boolean }[]>`SELECT pg_try_advisory_xact_lock(74215, 2026) AS locked`
       if (!locks[0]?.locked) throw new SyncError('另一個同步正在進行，請稍後重試')
@@ -44,7 +54,9 @@ export async function syncServiceRoster(db: PrismaClient, resolution?: Resolutio
         const targets: SyncWeek[] = [], pulls: { target: SyncWeek; assignments: Assignments }[] = []
         for (const date of dates) {
           const previous = local.find(w => w.startDate === date)
-          const decision = planWeek(date, previous ? fromLocal(previous) : null, source.rows.filter(row => row.week.startDate === date), state.baseline[date], resolution)
+          const program = (week: SyncWeek) => withProgram(week, programs[date])
+          const base = state.baseline[date]
+          const decision = planWeek(date, previous ? program(fromLocal(previous)) : null, source.rows.filter(row => row.week.startDate === date).map(row => ({ ...row, week: program(row.week) })), base && program(base), resolution)
           if (decision.conflict) { state.conflicts.push(decision.conflict); continue }
           if (!decision.target) continue
           const target = decision.target
