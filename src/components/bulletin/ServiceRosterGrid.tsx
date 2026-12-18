@@ -15,10 +15,10 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
   const [notice, setNotice] = useState('')
   const [reasons, setReasons] = useState<{ week: string; items: FillReason[] }[]>([])
   const [loading, setLoading] = useState(false)
-  const [picking, setPicking] = useState<Set<string> | null>(null)
+  const [picking, setPicking] = useState<Set<string>>(new Set())
   const [checking, setChecking] = useState<{ issues: SaveIssue[]; unread: boolean } | null>(null)
   const [verifying, setVerifying] = useState(false)
-  useEffect(() => { setDrafts({}); setNotice(''); setReasons([]); setPicking(null) }, [revision])
+  useEffect(() => { setDrafts({}); setNotice(''); setReasons([]); setPicking(new Set()) }, [revision])
   const changed = weeks.filter(w => drafts[w.startDate] && !sameAssignments(drafts[w.startDate], w.assignments))
   useEffect(() => { onDirtyChange(changed.length > 0) }, [changed.length, onDirtyChange])
 
@@ -39,9 +39,10 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
   const vacancies = (w: ServiceWeekData) => autoRoles.filter(role => !current(w)[role]).length
   // 可選擇要補的週次：本週起、未停排、還有空缺的週（ADR-0155）。
   const fillable = weeks.filter(w => !w.stopped && w.endDate >= today && vacancies(w) > 0)
+  // 在一覽表每週左邊勾選要補的週（ADR-0155 修訂）；補完或不再有空缺的週自動不算。
+  const chosen = new Set(fillable.filter(w => picking.has(w.startDate)).map(w => w.startDate))
   // 依週次先後補空缺，前面補上的人也算進後面週次的輪替紀錄；每格附理由（ADR-0155）。
   async function autofill(selected: Set<string>) {
-    setPicking(null)
     setLoading(true)
     let programs: Record<string, ProgramDuties> = {}, extra: string[] = []
     try {
@@ -65,6 +66,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
       explained.push({ week: week.startDate, items: result.reasons })
     }
     setDrafts(next)
+    setPicking(new Set())
     setReasons(old => [...old.filter(w => !explained.some(e => e.week === w.week)), ...explained].sort((a, b) => a.week.localeCompare(b.week)))
     const fallback = explained.reduce((n, w) => n + w.items.filter(i => i.fallback).length, 0)
     setNotice([filled ? `已補 ${filled} 格（藍框），儲存後才發布。${fallback ? `其中 ${fallback} 格排不出更合適的人，理由以黃字標示。` : ''}` : '選的週次沒有可自動補的空缺。', ...extra].join(' '))
@@ -89,29 +91,9 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
       <h2 id="roster-grid-title" className="text-lg font-semibold">一覽表 <span className="text-base font-normal text-mc-text/60">{shown.length} 週<span className="lg:hidden"> · 可左右滑動</span></span></h2>
       <div className="flex flex-wrap gap-2">
         {past.length > 0 && <button type="button" className={button} onClick={() => setShowPast(value => !value)}>{showPast ? '隱藏過去週次' : `顯示過去 ${past.length} 週`}</button>}
-        <button type="button" className={button} disabled={busy || loading} title={`本週起的${autoRoles.map(r => serviceRoles.find(role => role.id === r)!.label).join('、')}空缺`} onClick={() => setPicking(picking ? null : new Set(fillable.map(w => w.startDate)))}>{loading ? '讀取委派中…' : '自動補空缺'}</button>
+        <button type="button" className={button} disabled={busy || loading || chosen.size === 0} title={`在下方週次勾選要補的週，補其中的${autoRoles.map(r => serviceRoles.find(role => role.id === r)!.label).join('、')}空缺`} onClick={() => { void autofill(chosen) }}>{loading ? '讀取委派中…' : chosen.size ? `自動補勾選的 ${chosen.size} 週` : '自動補空缺（先勾週次）'}</button>
       </div>
     </div>
-    {picking && <div className="rounded-xl border border-blue-400/40 bg-mc-card p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-base font-semibold">選擇要自動補的週次</p>
-        <div className="flex gap-2 text-sm">
-          <button type="button" className="underline underline-offset-4" onClick={() => setPicking(new Set(fillable.map(w => w.startDate)))}>全選</button>
-          <button type="button" className="underline underline-offset-4" onClick={() => setPicking(new Set())}>全不選</button>
-        </div>
-      </div>
-      {fillable.length ? <ul className="mt-2 flex flex-wrap gap-2">{fillable.map(w => <li key={w.startDate}>
-        <label className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-lg border px-3 text-base ${picking.has(w.startDate) ? 'border-blue-400 bg-blue-500/10' : 'border-white/10'}`}>
-          <input type="checkbox" checked={picking.has(w.startDate)} onChange={event => { const next = new Set(picking); if (event.target.checked) next.add(w.startDate); else next.delete(w.startDate); setPicking(next) }} />
-          <span>{w.startDate.slice(5).replace('-', '/')}{w.startDate <= today ? ' 本週' : ''}</span>
-          <span className="text-sm text-mc-text/60">缺 {vacancies(w)} 格</span>
-        </label>
-      </li>)}</ul> : <p className="mt-2 text-base text-mc-text/70">本週起沒有可自動補的空缺。</p>}
-      <div className="mt-3 flex gap-2">
-        <button type="button" className="min-h-12 rounded-lg bg-blue-500 px-4 text-base text-white disabled:opacity-40" disabled={busy || loading || picking.size === 0} onClick={() => { void autofill(picking) }}>補選取的 {picking.size} 週</button>
-        <button type="button" className={button} onClick={() => setPicking(null)}>取消</button>
-      </div>
-    </div>}
     {notice && <p role="status" className="text-base text-blue-300">{notice}</p>}
     {reasons.length > 0 && <details open className="rounded-xl border border-white/10 bg-mc-card p-3">
       <summary className="cursor-pointer text-base font-semibold">自動安排理由</summary>
@@ -128,7 +110,11 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
         <caption className="sr-only">每列一週、每欄一項工作，選單可直接改人選</caption>
         <thead>
           <tr>
-            <th scope="col" className="sticky left-0 top-0 z-30 min-w-24 lg:min-w-20 border-b border-r border-white/10 bg-mc-card px-2 py-2 text-base">週次</th>
+            <th scope="col" className="sticky left-0 top-0 z-30 min-w-24 lg:min-w-20 border-b border-r border-white/10 bg-mc-card px-2 py-2 text-base">
+              <label className="flex cursor-pointer items-center gap-1.5" title="勾選全部有空缺的週，用來自動補空缺">
+                <input type="checkbox" className="h-5 w-5" disabled={!fillable.length} aria-label="全選有空缺的週" checked={fillable.length > 0 && fillable.every(w => picking.has(w.startDate))} onChange={event => setPicking(event.target.checked ? new Set(fillable.map(w => w.startDate)) : new Set())} />週次
+              </label>
+            </th>
             {serviceRoles.map(role => <th key={role.id} scope="col" data-roster-group={role.group} className="sticky top-0 z-20 min-w-32 border-b border-r border-white/10 bg-mc-card p-1.5 last:border-r-0 lg:min-w-24 lg:p-1">
               <span className="roster-duty-title flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-1 text-base font-bold lg:px-1"><ServiceDutyIcon role={role.id} /><span>{role.label}</span></span>
             </th>)}
@@ -138,14 +124,18 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
           const assignments = current(week)
           const conflicts = conflictRoles(assignments)
           const thisWeek = week.startDate <= today && week.endDate >= today
-          const usedBy = new Map(Object.entries(assignments).filter(([role]) => role !== 'backup').map(([role, a]) => [a!.personId, role as ServiceRole]))
+          // 只在選了會造成兼任重複時標「已排」；週中朗讀與守望台朗讀等不衝突的組合不標（ADR-0157）。
+          const clash = (person: ServicePersonData, role: ServiceRole) => (Object.entries(assignments) as [ServiceRole, { personId: string }][]).filter(([other, a]) => other !== role && a.personId === person.id && conflictRoles({ [other]: a, [role]: { personId: person.id, name: person.name } }).has(role)).map(([other]) => other)
           // 隔週交替底色，方便橫向對照同一週（ADR-0144）。
           return <tr key={week.startDate} className={`group ${index % 2 ? 'roster-band' : ''} ${week.endDate < today ? 'opacity-70' : ''}`}>
             <th scope="row" className={`sticky left-0 z-10 border-b border-r border-white/10 px-2 py-1.5 align-middle text-base font-semibold ${thisWeek ? 'bg-mc-accent' : 'bg-mc-card'}`}>
+              <div className="flex items-center gap-1.5">
+              {fillable.includes(week) ? <input type="checkbox" className="h-5 w-5 shrink-0" aria-label={`自動補 ${week.startDate} 的空缺（缺 ${vacancies(week)} 格）`} title={`缺 ${vacancies(week)} 格，勾選後可自動補`} checked={picking.has(week.startDate)} onChange={event => { const next = new Set(picking); if (event.target.checked) next.add(week.startDate); else next.delete(week.startDate); setPicking(next) }} /> : <span className="w-5 shrink-0" />}
               <button type="button" title="開啟單週編輯（停排、備註）" className="text-left underline-offset-4 hover:underline" onClick={() => openWeek(week.startDate)}>
                 <span className="block text-xs font-normal text-mc-text/60">{week.startDate.slice(0, 4)}{thisWeek ? ' · 本週' : ''}</span>
                 <time dateTime={week.startDate}>{week.startDate.slice(5).replace('-', '/')}</time>
               </button>
+              </div>
             </th>
             {week.stopped ? <td colSpan={serviceRoles.length} className="border-b border-white/10 bg-mc-card px-3 py-2 text-base text-mc-text/70">停排{week.note ? `：${week.note}` : ''}</td> : serviceRoles.map(role => {
               const assigned = assignments[role.id]
@@ -158,7 +148,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
                   className={`min-h-11 w-full rounded-md border px-1.5 text-base ${warn ? 'border-amber-300 text-amber-200' : edited ? 'border-blue-400 ring-1 ring-blue-400' : 'border-white/10'} ${assigned ? '' : 'text-mc-text/50'}`}>
                   <option value="">—</option>
                   {assigned && !eligible.some(p => p.id === assigned.personId) && <option value={assigned.personId}>{assigned.name}（資格待確認）</option>}
-                  {eligible.map(p => { const other = usedBy.get(p.id); return <option key={p.id} value={p.id}>{p.name}{other && other !== role.id && role.id !== 'backup' ? `（已排${serviceRoles.find(r => r.id === other)!.label}）` : ''}</option> })}
+                  {eligible.map(p => { const others = clash(p, role.id); return <option key={p.id} value={p.id}>{p.name}{others.length ? `（已排${others.map(other => serviceRoles.find(r => r.id === other)!.label).join('、')}）` : ''}</option> })}
                 </select>
               </td>
             })}
