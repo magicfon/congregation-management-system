@@ -23,7 +23,7 @@ export default function MidweekHistory({ members }: { members: { id: string; nam
   }, [load])
   const mine = useMemo(() => entries?.filter(entry => entry.name === name.trim()) ?? [], [entries, name])
   const now = today()
-  const past = mine.filter(entry => entry.date < now), upcoming = mine.filter(entry => entry.date >= now)
+  const past = mine.filter(entry => entry.date < now)
   // 由上到下依離今天的天數由近到遠（不分過去或未來）。
   const distance = (date: string) => Math.abs(Date.parse(date) - Date.parse(now))
   const nearest = [...mine].sort((a, b) => distance(a.date) - distance(b.date) || a.date.localeCompare(b.date))
@@ -49,7 +49,6 @@ export default function MidweekHistory({ members }: { members: { id: string; nam
       {entries && !name.trim() && <p className="text-sm text-mc-text/60">紀錄從 2026/10/16 系統開始排週中聚會起算；草稿是已儲存、尚未發布的內容。</p>}
       {entries && name.trim() && !mine.length && <p className="text-sm text-mc-text/60">找不到「{name.trim()}」的週中委派。</p>}
       {!!mine.length && <>
-        <p className="text-sm">已做過 {past.length} 次{past[0] && `，上次 ${short(past[0].date)}（${past[0].title}）`}；已排 {upcoming.length} 次</p>
         {!!partners.length && <div className="flex gap-2 text-sm"><span className="shrink-0 py-0.5 text-mc-text/70">搭配過：</span>
           <div className="grid grid-cols-[auto_auto_auto] justify-start gap-x-3 gap-y-1">{partners.map(([partner, info]) => <div key={partner} className={`col-span-3 grid grid-cols-subgrid rounded px-2 py-0.5 ${info.count > 1 ? 'bg-amber-500/15 text-amber-300' : 'bg-white/5'}`}><span>{partner}</span><span className="text-right">×{info.count}</span><span>最近 {short(info.last)}</span></div>)}</div>
         </div>}
@@ -60,7 +59,7 @@ export default function MidweekHistory({ members }: { members: { id: string; nam
             <td className="py-1 pr-3">{entry.title}</td><td className="whitespace-nowrap py-1 pr-3">{entry.role}</td><td className="py-1">{entry.partner || '—'}</td>
           </tr>)}</tbody>
         </table>
-        {!!upcoming.length && <p className="text-xs text-mc-text/50">藍字是今天以後已排的委派。</p>}
+        {mine.some(entry => entry.date >= now) && <p className="text-xs text-mc-text/50">藍字是今天以後已排的委派。</p>}
       </>}
     </div>
   </details>
