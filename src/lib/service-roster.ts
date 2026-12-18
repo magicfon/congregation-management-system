@@ -69,27 +69,47 @@ export function validateAssignments(value: unknown, previous: Assignments, peopl
   return result
 }
 
-// Minimum-cost matching fills as many slots as possible without using a person twice.
-export function fillServiceVacancies(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[]) {
-  if (week.stopped) return { assignments: week.assignments, warnings: ['本週停排'], filled: 0 }
+export type ProgramDuties = Record<string, string[]>
+export type FillReason = { role: ServiceRole; personId: string; name: string; reason: string; fallback: boolean }
+// 自動補空缺的優先規則，前一級比後面所有級加起來都重要；之後才看輪替負擔（ADR-0155）。
+export const fillPriorities = [
+  { id: 'program', label: '同週有週中節目或公眾演講委派', weight: 1e8 },
+  { id: 'lastWeek', label: '上週做過同類職務', weight: 1e6 },
+  { id: 'twoWeeks', label: '兩週前做過同類職務', weight: 1e4 },
+] as const
+const categoryLabel = (role: ServiceRole) => roleCategory(role) === 'mic' ? '麥克風' : serviceRoles.find(r => r.id === role)!.label
+
+// Minimum-cost max matching: fill as many slots as possible, then break the fewest/lowest-priority rules.
+export function fillServiceVacancies(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[], programs: ProgramDuties = {}) {
+  if (week.stopped) return { assignments: week.assignments, warnings: ['本週停排'], filled: 0, reasons: [] as FillReason[] }
   const assignments = { ...week.assignments }
   const roles = autoRoles.filter(role => !assignments[role])
   const used = new Set(Object.entries(assignments).filter(([role]) => role !== 'backup').map(([, value]) => value!.personId))
   const candidates = people.filter(p => p.enabled && !used.has(p.id)).sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'))
   const before = history.filter(w => !w.stopped && w.startDate < week.startDate)
-  const cost = (person: ServicePersonData, role: ServiceRole) => {
-    let same = 0, total = 0, recent = 0, consecutive = 0
+  // 人少的職務優先：有多種資格的人，每多一種比這項更少人可排的職務，加 20 分（ADR-0155 修訂）。
+  const poolSize = (category: string) => people.filter(p => p.enabled && p.roles.some(r => autoRoles.includes(r) && roleCategory(r) === category)).length
+  const categories = (person: ServicePersonData) => [...new Set(person.roles.filter(r => autoRoles.includes(r)).map(roleCategory))]
+  const scarcer = (person: ServicePersonData, role: ServiceRole) => categories(person).filter(c => poolSize(c) < poolSize(roleCategory(role)))
+  const stats = (person: ServicePersonData, role: ServiceRole) => {
+    let same = 0, total = 0, last = Infinity
     for (const previous of before) {
       const distance = Math.round((Date.parse(week.startDate) - Date.parse(previous.startDate)) / 604800000)
       for (const [key, value] of Object.entries(previous.assignments) as [ServiceRole, Assignment][]) {
         if (!autoRoles.includes(key) || value.personId !== person.id) continue
+        last = roleCategory(key) === roleCategory(role) ? Math.min(last, distance) : last
+        // 輪替負擔只算最近 12 週（ADR-0155 修訂）。
+        if (distance > 12) continue
         total++
-        if (roleCategory(key) !== roleCategory(role)) continue
-        same++; recent += distance <= 12 ? 1 : distance <= 24 ? 0.5 : 0.2
-        consecutive += distance === 1 ? 1000 : distance === 2 ? 50 : 0
+        if (roleCategory(key) === roleCategory(role)) same++
       }
     }
-    return same * 10 + total * 3 + recent * 5 + consecutive
+    const broken = [programs[person.id]?.length ? 'program' : '', last === 1 ? 'lastWeek' : '', last === 2 ? 'twoWeeks' : ''].filter(Boolean)
+    return { same, total, last, broken, fairness: same * 15 + total * 3 + scarcer(person, role).length * 20 }
+  }
+  const cost = (person: ServicePersonData, role: ServiceRole) => {
+    const s = stats(person, role)
+    return s.fairness + fillPriorities.filter(rule => s.broken.includes(rule.id)).reduce((sum, rule) => sum + rule.weight, 0)
   }
   type Edge = { to: number; reverse: number; capacity: number; cost: number }
   const end = 1 + roles.length + candidates.length, graph: Edge[][] = Array.from({ length: end + 1 }, () => [])
@@ -112,9 +132,25 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
     for (let to = end; to !== 0;) { const [from, i] = path[to], edge = graph[from][i]; edge.capacity--; graph[to][edge.reverse].capacity++; to = from }
     filled++
   }
+  const reasons: FillReason[] = []
   roles.forEach((role, i) => {
     const selected = graph[i + 1].find(e => e.to > roles.length && e.to < end && e.capacity === 0)
-    if (selected) { const p = candidates[selected.to - 1 - roles.length]; assignments[role] = { personId: p.id, name: p.name } }
+    if (!selected) return
+    const p = candidates[selected.to - 1 - roles.length], s = stats(p, role)
+    assignments[role] = { personId: p.id, name: p.name }
+    const pool = candidates.filter(c => c.roles.includes(role)).length
+    const parts = [`${pool} 位有資格可排`]
+    if (s.broken.includes('program')) parts.push(`本週有${programs[p.id].join('、')}，其他人都排不開才排`)
+    if (s.broken.includes('lastWeek') || s.broken.includes('twoWeeks')) parts.push(`${s.last === 1 ? '上週' : '兩週前'}剛做過${categoryLabel(role)}，其他人都排不開才排`)
+    parts.push(s.same ? `近 12 週做過${categoryLabel(role)} ${s.same} 次${s.last > 2 ? `，上次在 ${s.last} 週前` : ''}` : `近 12 週沒做過${categoryLabel(role)}`)
+    parts.push(`近 12 週這五項合計 ${s.total} 次`)
+    const others = categories(p).filter(c => c !== roleCategory(role))
+    if (others.length) {
+      const less = scarcer(p, role)
+      const label = (c: string) => `${c === 'mic' ? '麥克風' : serviceRoles.find(r => r.id === c)!.label}（${poolSize(c)} 人）`
+      parts.push(less.length ? `也能排人更少的${less.map(label).join('、')}，本週那邊已有更合適的人` : `也有${others.map(label).join('、')}資格，${categoryLabel(role)}只有 ${poolSize(roleCategory(role))} 人可排，優先排這裡`)
+    }
+    reasons.push({ role, personId: p.id, name: p.name, reason: parts.join('；'), fallback: s.broken.length > 0 })
   })
-  return { assignments, filled, warnings: roles.filter(role => !assignments[role]).map(role => `${serviceRoles.find(r => r.id === role)!.label}：沒有可用人選`) }
+  return { assignments, filled, reasons, warnings: roles.filter(role => !assignments[role]).map(role => `${serviceRoles.find(r => r.id === role)!.label}：沒有可用人選`) }
 }
