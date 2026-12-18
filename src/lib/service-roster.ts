@@ -35,6 +35,8 @@ function conflictPairs(assignments: Assignments) {
   for (let i = 0; i < entries.length; i++) for (let j = i + 1; j < entries.length; j++) {
     const [a, pa] = entries[i], [b, pb] = entries[j]
     if (pa.personId !== pb.personId || a === 'backup' || b === 'backup') continue
+    // 招待當值可以兼守望台朗讀（ADR-0157）。
+    if ((a === 'host' && b === 'watchtower') || (a === 'watchtower' && b === 'host')) continue
     const mid = (role: ServiceRole) => role === 'chair' || role === 'reader'
     if (autoRoles.includes(a) || autoRoles.includes(b) || mid(a) === mid(b)) pairs.push([a, b, pa])
   }
@@ -49,7 +51,8 @@ export function conflictRoles(assignments: Assignments) {
 
 // 只看資格，沒有「不可安排」：名單上的人一律可排（ADR-0105）。
 export function effectiveEnabled() { return true }
-export function validateAssignments(value: unknown, previous: Assignments, people: ServicePersonData[]): Assignments {
+// allowConflicts：從 Google Sheet 匯入時照實收下重複，只在畫面標紅提醒（ADR-0157）。
+export function validateAssignments(value: unknown, previous: Assignments, people: ServicePersonData[], { allowConflicts = false } = {}): Assignments {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new RosterError('安排格式錯誤')
   const result: Assignments = {}
   for (const [key, assignment] of Object.entries(value)) {
@@ -63,6 +66,7 @@ export function validateAssignments(value: unknown, previous: Assignments, peopl
     if (!person || !qualifies(person, role, people)) throw new RosterError(`${label}人選尚未具備資格`)
     result[role] = { personId: person.id, name: person.name }
   }
+  if (allowConflicts) return result
   const old = new Set(assignmentConflicts(previous))
   const conflicts = assignmentConflicts(result).filter(message => !old.has(message))
   if (conflicts.length) throw new RosterError(conflicts[0])

@@ -20,7 +20,7 @@ export function importedAssignments(target: SyncWeek, previous: Assignments, peo
     if (matches.length !== 1) throw new SyncError(`${target.startDate}：${name}不在人員資格名單或有同名，請先在人員資格新增`)
     assignments[role.id] = { personId: matches[0].id, name }
   }
-  try { return validateAssignments(assignments, previous, people) }
+  try { return validateAssignments(assignments, previous, people, { allowConflicts: true }) }
   catch (error) { throw new SyncError(`${target.startDate}：${error instanceof Error ? error.message : '人員資格不符'}`) }
 }
 export async function syncServiceRoster(db: PrismaClient, resolution?: Resolution): Promise<SyncStatus> {
