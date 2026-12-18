@@ -5,6 +5,7 @@ import { currentAndFutureWeeks, nextMidweekCheck, pastWeeks } from '@/lib/midwee
 import type { Palette } from '@/lib/midweek-versions'
 import MidweekWeek, { type ManagedWeek } from './MidweekWeek'
 import MidweekPrint from './MidweekPrint'
+import MidweekHistory from './MidweekHistory'
 
 type Sync = { month: string; remaining: number; done: number; imported: number; completedAt: string | null; errors: { url: string; error: string }[]; busy?: boolean }
 const button = 'min-h-11 rounded-lg border border-white/15 px-4 py-2 disabled:opacity-40'
@@ -78,7 +79,7 @@ export default function MidweekManager() {
       } while (status.remaining > 0 && !status.busy && alive.current)
     } catch (e) { setError((e as Error).message) } finally { if (alive.current) setSyncing(false) }
   }
-  return <div className="space-y-4">
+  return <div className="space-y-4 pb-20">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <p className="text-sm text-mc-text/70">{pastWeek ? '過去週次只能閱覽，不能編輯。' : '本週起依序列出，往下捲動載入下一週。'}</p>
       {!!past.length && <select aria-label="查看過去週次" className="min-h-11 min-w-0 rounded-lg border border-white/15 bg-mc-card px-3 text-sm" value={pastId} onChange={e => setPastId(e.target.value)}>
@@ -90,6 +91,7 @@ export default function MidweekManager() {
         <Link className="shrink-0 px-2 py-3 text-sm text-mc-text/70 hover:text-mc-text" href="/bulletin/midweek-meeting">查看公開頁 ↗</Link>
       </div>
     </div>
+    {!loading && <MidweekHistory members={members} />}
     {!loading && <details className="rounded-xl border border-white/10 px-4">
       <summary className="cursor-pointer py-3 text-sm text-mc-text/70">更多管理</summary>
       <div className="space-y-3 border-t border-white/10 py-4">

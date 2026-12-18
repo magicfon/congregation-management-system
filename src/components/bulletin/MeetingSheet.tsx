@@ -18,7 +18,7 @@ function TextField({ value, label, onChange, placeholder = '' }: { value: string
 function NameField({ value, label, onChange, members }: { value: string; label: string; onChange: (value: string) => void; members: { name: string }[] }) {
   const [focused, setFocused] = useState(false)
   const check = useMemberNameCheck(members)
-  return <>{check.dialog}<input aria-label={label} list={focused ? 'meeting-members' : undefined} onFocus={() => setFocused(true)} onBlur={e => { setFocused(false); check.onBlur(e) }} className={styles.nameField} value={value} placeholder="姓名" style={{ width: `${Math.max(2, Array.from(value || '姓名').length) + (focused ? 1.8 : .05)}em` }} onChange={e => onChange(e.target.value)} /></>
+  return <>{check.dialog}<input aria-label={label} data-member-name list={focused ? 'meeting-members' : undefined} onFocus={() => setFocused(true)} onBlur={e => { setFocused(false); check.onBlur(e) }} className={styles.nameField} value={value} placeholder="姓名" style={{ width: `${Math.max(2, Array.from(value || '姓名').length) + (focused ? 1.8 : .05)}em` }} onChange={e => onChange(e.target.value)} /></>
 }
 type Dates = Record<number, string | null>
 function SheetContent({ meeting, editor, marks, palette = {}, dates }: { meeting: Meeting; editor?: Editor; marks?: Marks; palette?: Palette; dates?: Dates }) {

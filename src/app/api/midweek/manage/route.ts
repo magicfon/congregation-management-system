@@ -3,8 +3,10 @@ import { requireApiUser } from '@/lib/api-auth'
 import { sameOrigin } from '@/lib/bulletin-announcements'
 import { prisma } from '@/lib/db'
 import { MeetingConflict, MeetingError } from '@/lib/midweek'
-import { assertEditableWeek, editMeeting, getPalette, savePalette, getRecord, getSource, meetingList } from '@/lib/midweek-store'
+import { assertEditableWeek, editMeeting, getPalette, savePalette, getRecord, getSource, meetingList, RECORD_PREFIX } from '@/lib/midweek-store'
 import { syncMidweek, syncStatus } from '@/lib/midweek-sync'
+import { assignmentHistory } from '@/lib/midweek-history'
+import { localDate } from '@/lib/midweek-versions'
 import { sendStudentNotices, studentNoticePlan } from '@/lib/student-notice'
 export const dynamic = 'force-dynamic'
 export const maxDuration = 60
@@ -12,7 +14,11 @@ const json = (value: unknown) => NextResponse.json(value, { headers: { 'Cache-Co
 export async function GET(request: Request) {
   const auth = await requireApiUser(['admin']); if ('response' in auth) return auth.response
   try {
-    const id = new URL(request.url).searchParams.get('id')
+    const params = new URL(request.url).searchParams, id = params.get('id')
+    if (params.get('history')) {
+      const rows = await prisma.setting.findMany({ where: { key: { startsWith: RECORD_PREFIX } } })
+      return json({ entries: assignmentHistory(rows.map(row => ({ week: row.key.slice(RECORD_PREFIX.length), record: JSON.parse(row.value) })), localDate()) })
+    }
     if (id) return json({ source: await getSource(id), record: await getRecord(id), palette: await getPalette(), me: auth.user.id })
     const [weeks, members, sync] = await Promise.all([meetingList(true), prisma.member.findMany({ where: { active: true, deletedAt: null }, select: { id: true, name: true }, orderBy: { name: 'asc' } }), syncStatus()])
     return json({ weeks, members, sync })
