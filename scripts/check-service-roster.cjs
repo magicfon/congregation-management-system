@@ -50,9 +50,11 @@ async function main() {
   const forced = service.fillServiceVacancies(week(), [person('speaker', ['stage'])], [], { speaker: ['公眾演講講者'] });
   assert.equal(forced.assignments.stage.personId, 'speaker', 'Still fill when nobody else qualifies');
   assert.match(forced.reasons[0].reason, /公眾演講講者/); assert.equal(forced.reasons[0].fallback, true);
-  const priority = service.fillServiceVacancies(week(), [person('recent', ['micA']), person('talk', ['micA'])], lastWeek, { talk: ['週中聚會主席'] });
-  assert.equal(priority.assignments.micA.personId, 'recent', 'Program duty outranks last-week repetition');
-  assert.match(priority.reasons[0].reason, /上週剛做過麥克風/);
+  const bigPool = [person('recent', ['micA']), person('talk', ['micA']), person('busy3', ['micA'])];
+  const priority = service.fillServiceVacancies(week('2026-10-05', { micB: assignment('x') }), bigPool, lastWeek, { talk: ['週中聚會主席'], busy3: ['公眾演講講者'] });
+  assert.equal(priority.assignments.micA.personId, 'recent', 'Program duty outranks last-week repetition when 3+ qualify');
+  const smallPool = service.fillServiceVacancies(week(), [person('recent', ['micA']), person('talk', ['micA'])], lastWeek, { talk: ['週中聚會主席'] });
+  assert.equal(smallPool.assignments.micA.personId, 'talk', 'With 2 or fewer qualified, alternate first');
   const old = [week('2026-06-29', { micA: assignment('veteran') }), week('2026-07-06', { micA: assignment('veteran') }), week('2026-09-21', { micA: assignment('newer') })];
   assert.equal(service.fillServiceVacancies(week(), [person('veteran', ['micA']), person('newer', ['micA'])], old).assignments.micA.personId, 'veteran', 'Only the last 12 weeks count toward rotation');
   const scarce = service.fillServiceVacancies(week('2026-10-05', { micB: assignment('x'), stage: assignment('y'), video: assignment('z') }), [person('flex', ['micA', 'audio']), person('a1', ['audio']), person('m1', ['micA']), person('m2', ['micA'])], [week('2026-08-31', { audio: assignment('a1'), micA: assignment('m1'), micB: assignment('m2') })]);

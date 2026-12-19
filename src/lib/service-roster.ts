@@ -78,6 +78,8 @@ export function validateAssignments(value: unknown, previous: Assignments, peopl
 export type ProgramDuties = Record<string, string[]>
 export type FillReason = { role: ServiceRole; personId: string; name: string; reason: string; fallback: boolean }
 // 自動補空缺的優先規則，前一級比後面所有級加起來都重要；之後才看輪替負擔（ADR-0155）。
+// 合格只有 2 人以下的職務改成交替優先：上週做過同類與同週有節目對調（ADR-0155 修訂）。
+export const SMALL_POOL = 2
 export const fillPriorities = [
   { id: 'program', label: '同週有週中節目或公眾演講委派', weight: 1e8 },
   { id: 'lastWeek', label: '上週做過同類職務', weight: 1e6 },
@@ -117,7 +119,9 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
   }
   const cost = (person: ServicePersonData, role: ServiceRole) => {
     const s = stats(person, role)
-    return s.fairness + fillPriorities.filter(rule => s.broken.includes(rule.id)).reduce((sum, rule) => sum + rule.weight, 0)
+    const small = poolSize(roleCategory(role)) <= SMALL_POOL
+    const weight = (rule: typeof fillPriorities[number]) => small && rule.id === 'program' ? 1e6 : small && rule.id === 'lastWeek' ? 1e8 : rule.weight
+    return s.fairness + fillPriorities.filter(rule => s.broken.includes(rule.id)).reduce((sum, rule) => sum + weight(rule), 0)
   }
   type Edge = { to: number; reverse: number; capacity: number; cost: number }
   const end = 1 + roles.length + candidates.length, graph: Edge[][] = Array.from({ length: end + 1 }, () => [])

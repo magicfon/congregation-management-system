@@ -97,7 +97,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
     {notice && <p role="status" className="text-base text-blue-300">{notice}</p>}
     {reasons.length > 0 && <details open className="rounded-xl border border-white/10 bg-mc-card p-3">
       <summary className="cursor-pointer text-base font-semibold">自動安排理由</summary>
-      <p className="mt-1 text-sm text-mc-text/60">優先順序：同週沒有週中節目或公眾演講委派 → 上週沒做過同類 → 兩週前沒做過同類 → 近 12 週做得越少越先排；有多種資格的人優先排人少的職務。</p>
+      <p className="mt-1 text-sm text-mc-text/60">優先順序：同週沒有週中節目或公眾演講委派 → 上週沒做過同類 → 兩週前沒做過同類 → 近 12 週做得越少越先排；有多種資格的人優先排人少的職務。合格只有 2 人以下的職務（如會堂招待員）改為每週交替優先。</p>
       <ul className="mt-2 space-y-2">{reasons.map(w => <li key={w.week}>
         <p className="text-sm font-semibold">{w.week.slice(5).replace('-', '/')} 週</p>
         <ul className="ml-3 space-y-0.5 text-sm">{w.items.map(item => <li key={item.role} className={item.fallback ? 'text-amber-200' : 'text-mc-text/80'}>
