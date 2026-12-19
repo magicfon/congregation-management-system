@@ -76,6 +76,14 @@ export function validateAssignments(value: unknown, previous: Assignments, peopl
 }
 
 export type ProgramDuties = Record<string, string[]>
+// 儲存前確認時寫下註記記住的避免情況，自動補空缺照此避開（ADR-0162）。
+export type AvoidKind = 'never' | 'program' | 'lastWeek'
+export type AvoidRule = { id: string; personId: string; name: string; role: ServiceRole; kind: AvoidKind; note: string; week: string; createdAt: string }
+export const avoidKindLabel: Record<AvoidKind, string> = { never: '不排', program: '同週有節目時不排', lastWeek: '不連兩週排' }
+export const RULE_WEIGHT = 1e7
+export function matchingRules(rules: AvoidRule[], personId: string, role: ServiceRole, context: { program: boolean; lastWeek: boolean }) {
+  return rules.filter(rule => rule.personId === personId && roleCategory(rule.role) === roleCategory(role) && (rule.kind === 'never' || (rule.kind === 'program' && context.program) || (rule.kind === 'lastWeek' && context.lastWeek)))
+}
 export type FillReason = { role: ServiceRole; personId: string; name: string; reason: string; fallback: boolean }
 // 自動補空缺的優先規則，前一級比後面所有級加起來都重要；之後才看輪替負擔（ADR-0155）。
 // 合格只有 2 人以下的職務改成交替優先：上週做過同類與同週有節目對調（ADR-0155 修訂）。
@@ -88,7 +96,7 @@ export const fillPriorities = [
 const categoryLabel = (role: ServiceRole) => roleCategory(role) === 'mic' ? '麥克風' : serviceRoles.find(r => r.id === role)!.label
 
 // Minimum-cost max matching: fill as many slots as possible, then break the fewest/lowest-priority rules.
-export function fillServiceVacancies(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[], programs: ProgramDuties = {}) {
+export function fillServiceVacancies(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[], programs: ProgramDuties = {}, rules: AvoidRule[] = []) {
   if (week.stopped) return { assignments: week.assignments, warnings: ['本週停排'], filled: 0, reasons: [] as FillReason[] }
   const assignments = { ...week.assignments }
   const roles = fillRoles.filter(role => !assignments[role])
@@ -115,13 +123,15 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
       }
     }
     const broken = [programs[person.id]?.length ? 'program' : '', last === 1 ? 'lastWeek' : '', last === 2 ? 'twoWeeks' : ''].filter(Boolean)
-    return { same, total, last, broken, fairness: same * 15 + total * 3 + scarcer(person, role).length * 20 }
+    const remembered = matchingRules(rules, person.id, role, { program: broken.includes('program'), lastWeek: last === 1 })
+    return { same, total, last, broken, remembered, fairness: same * 15 + total * 3 + scarcer(person, role).length * 20 }
   }
   const cost = (person: ServicePersonData, role: ServiceRole) => {
     const s = stats(person, role)
     const small = poolSize(roleCategory(role)) <= SMALL_POOL
     const weight = (rule: typeof fillPriorities[number]) => small && rule.id === 'program' ? 1e6 : small && rule.id === 'lastWeek' ? 1e8 : rule.weight
-    return s.fairness + fillPriorities.filter(rule => s.broken.includes(rule.id)).reduce((sum, rule) => sum + weight(rule), 0)
+    // 記住的註記排在「同週有節目」之後、「上週做過同類」之前（ADR-0162）。
+    return s.fairness + (s.remembered.length ? RULE_WEIGHT : 0) + fillPriorities.filter(rule => s.broken.includes(rule.id)).reduce((sum, rule) => sum + weight(rule), 0)
   }
   type Edge = { to: number; reverse: number; capacity: number; cost: number }
   const end = 1 + roles.length + candidates.length, graph: Edge[][] = Array.from({ length: end + 1 }, () => [])
@@ -153,6 +163,7 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
     const pool = candidates.filter(c => eligible(c, role)).length
     const parts = [`${pool} 位有資格可排`]
     if (s.broken.includes('program')) parts.push(`本週有${programs[p.id].join('、')}，其他人都排不開才排`)
+    if (s.remembered.length) parts.push(`違反記住的註記「${s.remembered.map(r => r.note).join('」「')}」，其他人都排不開才排`)
     if (s.broken.includes('lastWeek') || s.broken.includes('twoWeeks')) parts.push(`${s.last === 1 ? '上週' : '兩週前'}剛做過${categoryLabel(role)}，其他人都排不開才排`)
     parts.push(s.same ? `近 12 週做過${categoryLabel(role)} ${s.same} 次${s.last > 2 ? `，上次在 ${s.last} 週前` : ''}` : `近 12 週沒做過${categoryLabel(role)}`)
     parts.push(`近 12 週自動排的職務合計 ${s.total} 次`)
@@ -162,21 +173,24 @@ export function fillServiceVacancies(week: ServiceWeekData, people: ServicePerso
       const label = (c: string) => `${c === 'mic' ? '麥克風' : serviceRoles.find(r => r.id === c)!.label}（${poolSize(c)} 人）`
       parts.push(less.length ? `也能排人更少的${less.map(label).join('、')}，本週那邊已有更合適的人` : `也有${others.map(label).join('、')}資格，${categoryLabel(role)}只有 ${poolSize(roleCategory(role))} 人可排，優先排這裡`)
     }
-    reasons.push({ role, personId: p.id, name: p.name, reason: parts.join('；'), fallback: s.broken.length > 0 })
+    reasons.push({ role, personId: p.id, name: p.name, reason: parts.join('；'), fallback: s.broken.length > 0 || s.remembered.length > 0 })
   })
   return { assignments, filled, reasons, warnings: roles.filter(role => !assignments[role]).map(role => `${serviceRoles.find(r => r.id === role)!.label}：沒有可用人選`) }
 }
 
 // 儲存前防呆檢查：兼任重複、資格不符、五項輪值同週有節目委派或上週做過同類（ADR-0158）。
-export function saveChecks(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[], programs: ProgramDuties = {}): string[] {
+// 每項帶人與職務，確認視窗可在右邊寫註記記住（ADR-0162）；兼任重複自動補空缺本來就不會排，不另記。
+export type SaveCheck = { message: string; kind: 'conflict' | AvoidKind; personId?: string; name?: string; role?: ServiceRole }
+export function saveChecks(week: ServiceWeekData, people: ServicePersonData[], history: ServiceWeekData[], programs: ProgramDuties = {}): SaveCheck[] {
   if (week.stopped) return []
   const label = (role: ServiceRole) => serviceRoles.find(r => r.id === role)!.label
   const entries = Object.entries(week.assignments) as [ServiceRole, Assignment][]
   const lastWeek = history.find(w => !w.stopped && w.startDate === addDays(week.startDate, -7))
+  const item = (kind: AvoidKind, role: ServiceRole, a: Assignment, message: string): SaveCheck => ({ kind, role, personId: a.personId, name: a.name, message })
   return [
-    ...assignmentConflicts(week.assignments),
-    ...entries.filter(([role, a]) => { const p = people.find(p => p.id === a.personId); return !p || !qualifies(p, role, people) }).map(([role, a]) => `${a.name}沒有${label(role)}資格`),
-    ...entries.filter(([role, a]) => autoRoles.includes(role) && programs[a.personId]?.length).map(([role, a]) => `${a.name}本週有${programs[a.personId].join('、')}，又排${label(role)}`),
-    ...entries.filter(([role, a]) => autoRoles.includes(role) && Object.entries(lastWeek?.assignments ?? {}).some(([r, b]) => autoRoles.includes(r as ServiceRole) && roleCategory(r as ServiceRole) === roleCategory(role) && b!.personId === a.personId)).map(([role, a]) => `${a.name}上週也做${categoryLabel(role)}`),
+    ...assignmentConflicts(week.assignments).map(message => ({ kind: 'conflict' as const, message })),
+    ...entries.filter(([role, a]) => { const p = people.find(p => p.id === a.personId); return !p || !qualifies(p, role, people) }).map(([role, a]) => item('never', role, a, `${a.name}沒有${label(role)}資格`)),
+    ...entries.filter(([role, a]) => autoRoles.includes(role) && programs[a.personId]?.length).map(([role, a]) => item('program', role, a, `${a.name}本週有${programs[a.personId].join('、')}，又排${label(role)}`)),
+    ...entries.filter(([role, a]) => autoRoles.includes(role) && Object.entries(lastWeek?.assignments ?? {}).some(([r, b]) => autoRoles.includes(r as ServiceRole) && roleCategory(r as ServiceRole) === roleCategory(role) && b!.personId === a.personId)).map(([role, a]) => item('lastWeek', role, a, `${a.name}上週也做${categoryLabel(role)}`)),
   ]
 }

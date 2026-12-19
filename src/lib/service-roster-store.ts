@@ -1,6 +1,7 @@
 import type { Prisma, PrismaClient } from '@prisma/client'
 import { readServiceSource } from './service-roster-import'
-import { addDays, effectiveEnabled, validMonday, serviceRoles, RosterError, validateAssignments, fillServiceVacancies, type Assignments, type ServicePersonData, type ServiceWeekData } from './service-roster'
+import { addDays, effectiveEnabled, validMonday, serviceRoles, RosterError, validateAssignments, fillServiceVacancies, avoidKindLabel, type AvoidRule, type Assignments, type ServicePersonData, type ServiceWeekData } from './service-roster'
+import { randomUUID } from 'crypto'
 const json = (value: unknown) => value as Prisma.InputJsonValue
 export class RosterConflict extends RosterError {}
 
@@ -26,6 +27,31 @@ export async function initializeServiceRoster(db: PrismaClient) {
   }, { isolationLevel: 'Serializable', timeout: 30000 })
 }
 
+// 記住的註記存在 settings，一份 JSON 清單（ADR-0162）。
+const RULES_KEY = 'service_roster_avoid_rules_v1'
+type Db = PrismaClient | Prisma.TransactionClient
+export async function readAvoidRules(db: Db): Promise<AvoidRule[]> {
+  const row = await db.setting.findUnique({ where: { key: RULES_KEY } })
+  try { return row ? JSON.parse(row.value) as AvoidRule[] : [] } catch { return [] }
+}
+export async function editAvoidRules(db: PrismaClient, body: Record<string, unknown>) {
+  return db.$transaction(async tx => {
+    let rules = await readAvoidRules(tx)
+    if (body.action === 'forget') rules = rules.filter(rule => rule.id !== body.id)
+    else {
+      if (!Array.isArray(body.rules) || !body.rules.length || body.rules.length > 50) throw new RosterError('註記格式錯誤')
+      const people = await tx.servicePerson.findMany({ select: { id: true, name: true } })
+      for (const raw of body.rules as Record<string, unknown>[]) {
+        const person = people.find(p => p.id === raw?.personId)
+        const note = typeof raw?.note === 'string' ? raw.note.trim().slice(0, 200) : ''
+        if (!person || !serviceRoles.some(r => r.id === raw.role) || !Object.keys(avoidKindLabel).includes(String(raw.kind)) || !note || !validMonday(raw.week)) throw new RosterError('註記格式錯誤')
+        rules.push({ id: randomUUID(), personId: person.id, name: person.name, role: raw.role as AvoidRule['role'], kind: raw.kind as AvoidRule['kind'], note, week: raw.week as string, createdAt: new Date().toISOString() })
+      }
+    }
+    await tx.setting.upsert({ where: { key: RULES_KEY }, create: { key: RULES_KEY, value: JSON.stringify(rules) }, update: { value: JSON.stringify(rules) } })
+  })
+}
+
 export async function rosterSnapshot(db: PrismaClient, privateData = false) {
   return db.$transaction(async tx => {
     const state = await tx.serviceRosterState.findUnique({ where: { id: 'main' } })
@@ -33,7 +59,7 @@ export async function rosterSnapshot(db: PrismaClient, privateData = false) {
     if (!privateData) return { initialized: Boolean(state), revision: state?.revision ?? 0, weeks }
     const members = await tx.member.findMany({ where: { active: true, deletedAt: null }, select: { id: true, name: true, gender: true }, orderBy: { name: 'asc' } })
     const people = await tx.servicePerson.findMany({ orderBy: { name: 'asc' } })
-    return { initialized: Boolean(state), revision: state?.revision ?? 0, weeks, members, people: people.map(p => ({ ...p, enabled: effectiveEnabled() })) }
+    return { initialized: Boolean(state), revision: state?.revision ?? 0, weeks, members, people: people.map(p => ({ ...p, enabled: effectiveEnabled() })), rules: await readAvoidRules(tx) }
   }, { isolationLevel: 'RepeatableRead' })
 }
 
@@ -50,7 +76,7 @@ export async function editServiceRoster(db: PrismaClient, body: Record<string, u
       const week = await tx.serviceWeek.findUnique({ where: { startDate: String(body.startDate) } })
       if (!week) throw new RosterError('找不到週次')
       const assignments = validateAssignments(body.assignments, week.assignments as Assignments, people)
-      return fillServiceVacancies({ ...week, assignments, stopped: typeof body.stopped === 'boolean' ? body.stopped : week.stopped }, people, (await tx.serviceWeek.findMany()) as unknown as ServiceWeekData[])
+      return fillServiceVacancies({ ...week, assignments, stopped: typeof body.stopped === 'boolean' ? body.stopped : week.stopped }, people, (await tx.serviceWeek.findMany()) as unknown as ServiceWeekData[], {}, await readAvoidRules(tx))
     }
     const locked = await tx.serviceRosterState.updateMany({ where: { id: 'main', revision: Number(body.revision) }, data: { revision: { increment: 1 } } })
     if (!locked.count) throw new RosterConflict('安排已更新，請重新載入再編輯')

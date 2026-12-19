@@ -2,13 +2,13 @@
 
 import { useEffect, useState } from 'react'
 import ServiceDutyIcon from './ServiceDutyIcon'
-import SaveCheckDialog, { checkBeforeSave, type SaveIssue } from './ServiceSaveCheck'
-import { serviceRoles, fillRoles, qualifies, conflictRoles, fillServiceVacancies, type Assignments, type FillReason, type ProgramDuties, type ServicePersonData, type ServiceRole, type ServiceWeekData } from '@/lib/service-roster'
+import SaveCheckDialog, { checkBeforeSave, type NewRule, type SaveIssue } from './ServiceSaveCheck'
+import { serviceRoles, fillRoles, qualifies, conflictRoles, fillServiceVacancies, type AvoidRule, type Assignments, type FillReason, type ProgramDuties, type ServicePersonData, type ServiceRole, type ServiceWeekData } from '@/lib/service-roster'
 
 // 管理頁一覽表：每列一週、每欄一職務，格內直接選人，多週一起儲存（ADR-0079）。
-export default function ServiceRosterGrid({ weeks, people, revision, today, busy, save, openWeek, onDirtyChange }: {
+export default function ServiceRosterGrid({ weeks, people, revision, today, busy, save, rules, remember, openWeek, onDirtyChange }: {
   weeks: ServiceWeekData[]; people: ServicePersonData[]; revision: number; today: string; busy: boolean
-  save: (body: Record<string, unknown>) => Promise<unknown>; openWeek: (startDate: string) => void; onDirtyChange: (dirty: boolean) => void
+  save: (body: Record<string, unknown>) => Promise<unknown>; rules: AvoidRule[]; remember: (rules: NewRule[]) => Promise<void>; openWeek: (startDate: string) => void; onDirtyChange: (dirty: boolean) => void
 }) {
   const [drafts, setDrafts] = useState<Record<string, Assignments>>({})
   const [showPast, setShowPast] = useState(false)
@@ -58,7 +58,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
     let filled = 0
     for (const week of history) {
       if (week.stopped || week.endDate < today || !selected.has(week.startDate)) continue
-      const result = fillServiceVacancies(week, people, history, programs[week.startDate])
+      const result = fillServiceVacancies(week, people, history, programs[week.startDate], rules)
       if (!result.filled) continue
       week.assignments = result.assignments
       next[week.startDate] = result.assignments
@@ -97,7 +97,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
     {notice && <p role="status" className="text-base text-blue-300">{notice}</p>}
     {reasons.length > 0 && <details open className="rounded-xl border border-white/10 bg-mc-card p-3">
       <summary className="cursor-pointer text-base font-semibold">自動安排理由</summary>
-      <p className="mt-1 text-sm text-mc-text/60">優先順序：同週沒有週中節目或公眾演講委派 → 上週沒做過同類 → 兩週前沒做過同類 → 近 12 週做得越少越先排；有多種資格的人優先排人少的職務。合格只有 2 人以下的職務（如會堂招待員）改為每週交替優先。</p>
+      <p className="mt-1 text-sm text-mc-text/60">優先順序：同週沒有週中節目或公眾演講委派 → 不違反記住的註記 → 上週沒做過同類 → 兩週前沒做過同類 → 近 12 週做得越少越先排；有多種資格的人優先排人少的職務。合格只有 2 人以下的職務（如會堂招待員）改為每週交替優先。</p>
       <ul className="mt-2 space-y-2">{reasons.map(w => <li key={w.week}>
         <p className="text-sm font-semibold">{w.week.slice(5).replace('-', '/')} 週</p>
         <ul className="ml-3 space-y-0.5 text-sm">{w.items.map(item => <li key={item.role} className={item.fallback ? 'text-amber-200' : 'text-mc-text/80'}>
@@ -164,7 +164,7 @@ export default function ServiceRosterGrid({ weeks, people, revision, today, busy
         <button type="button" className="min-h-12 rounded-lg bg-blue-500 px-4 text-base text-white disabled:opacity-40" disabled={busy || verifying} onClick={() => void submit()}>{busy ? '處理中…' : verifying ? '檢查中…' : '儲存並發布'}</button>
       </div>
     </div>}
-    {checking && <SaveCheckDialog issues={checking.issues} unread={checking.unread} busy={busy} onBack={() => setChecking(null)} onConfirm={() => store(true)} />}
+    {checking && <SaveCheckDialog issues={checking.issues} unread={checking.unread} busy={busy} onBack={() => setChecking(null)} onConfirm={() => store(true)} remember={remember} />}
   </section>
 }
 

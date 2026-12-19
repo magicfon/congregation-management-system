@@ -6,12 +6,12 @@ import { ChevronLeft, ChevronRight } from 'lucide-react'
 import ServiceDutyIcon from './ServiceDutyIcon'
 import RosterName from './RosterName'
 import ServiceRosterGrid from './ServiceRosterGrid'
-import SaveCheckDialog, { checkBeforeSave, type SaveIssue } from './ServiceSaveCheck'
+import SaveCheckDialog, { checkBeforeSave, type NewRule, type SaveIssue } from './ServiceSaveCheck'
 import useRosterIdentity from './useRosterIdentity'
 import type { SyncStatus, SyncWeek } from '@/lib/service-roster-sync-plan'
-import { serviceRoles, qualifiedRoles, qualifies, assignmentConflicts, addDays, dateDay, weekLabel, type ServicePersonData, type ServiceRole, type ServiceWeekData, type Assignments } from '@/lib/service-roster'
+import { serviceRoles, qualifiedRoles, qualifies, assignmentConflicts, addDays, dateDay, weekLabel, type AvoidRule, avoidKindLabel, type ServicePersonData, type ServiceRole, type ServiceWeekData, type Assignments } from '@/lib/service-roster'
 type Member = { id: string; name: string; gender?: string }
-type Snapshot = { initialized: boolean; revision: number; weeks: ServiceWeekData[]; people?: ServicePersonData[]; members?: Member[]; sync?: SyncStatus }
+type Snapshot = { initialized: boolean; revision: number; weeks: ServiceWeekData[]; people?: ServicePersonData[]; members?: Member[]; rules?: AvoidRule[]; sync?: SyncStatus }
 const button = 'min-h-12 rounded-lg border border-white/10 px-3 text-base hover:bg-mc-accent disabled:opacity-40'
 const control = 'min-h-12 w-full rounded-lg border border-white/10 px-3 text-base'
 const groups = [...new Set(serviceRoles.map(role => role.group))]
@@ -43,6 +43,14 @@ export default function ServiceRoster({ management = false }: { management?: boo
   const weekIndex = data?.weeks.findIndex(w => w.startDate === selected) ?? -1
   const currentWeek = data?.weeks.find(w => w.startDate <= today && w.endDate >= today)
 
+  // 記住／刪除註記不動安排與編輯中的草稿，只更新註記清單（ADR-0162）。
+  async function editRules(body: Record<string, unknown>) {
+    const response = await fetch('/api/service-roster/manage', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || '操作失敗')
+    setData(current => current ? { ...current, rules: result.rules } : current)
+  }
+  const remember = (rules: NewRule[]) => editRules({ action: 'remember', rules })
   function accept(next: Snapshot) {
     setData(next)
     setSelected(current => next.weeks.some(w => w.startDate === current) ? current : next.weeks.find(w => w.startDate <= today && w.endDate >= today)?.startDate ?? next.weeks.find(w => w.startDate > today)?.startDate ?? next.weeks.at(-1)?.startDate ?? '')
@@ -131,7 +139,7 @@ export default function ServiceRoster({ management = false }: { management?: boo
     {data && !data.initialized && <div className="rounded-xl border border-white/10 p-4"><p className="text-base">本站輪值資料尚未匯入。</p>{canManage && <button type="button" className={`${button} mt-3`} disabled={busy} onClick={() => void act({ action: 'initialize' }).catch(() => {})}>{busy ? '匯入中…' : '首次匯入 Google 輪值資料'}</button>}</div>}
     {data?.initialized && <>
       {canManage && <div role="group" aria-label="檢視方式" className="grid grid-cols-2 gap-1 rounded-xl border border-white/10 bg-mc-card p-1">{([['grid', '一覽表'], ['week', '單週']] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={view === id} className={`min-h-11 rounded-lg text-base ${view === id ? 'bg-mc-accent font-semibold' : 'text-mc-text/70 hover:bg-mc-accent/50'}`} onClick={() => changeView(id)}>{label}</button>)}</div>}
-      {grid && <ServiceRosterGrid weeks={data.weeks} people={data.people ?? []} revision={data.revision} today={today} busy={busy} save={act} openWeek={startDate => changeView('week', startDate)} onDirtyChange={onGridDirty} />}
+      {grid && <ServiceRosterGrid weeks={data.weeks} people={data.people ?? []} revision={data.revision} today={today} busy={busy} save={act} rules={data.rules ?? []} remember={remember} openWeek={startDate => changeView('week', startDate)} onDirtyChange={onGridDirty} />}
       {!grid && <>
       <div className="rounded-2xl border border-white/10 bg-mc-card p-3 sm:p-4">
         <div className="mb-2 flex items-center justify-between gap-2">
@@ -161,7 +169,7 @@ export default function ServiceRoster({ management = false }: { management?: boo
           </fieldset>
         </>}
         {editing && <div className="flex flex-wrap items-center gap-2"><button type="button" className={button} disabled={busy || stopped} onClick={() => void preview()}>自動補空缺</button><button type="button" className="min-h-12 rounded-lg bg-blue-500 px-4 text-base text-white disabled:opacity-40" disabled={busy || verifying || !dirty} onClick={() => void submitWeek()}>{busy ? '處理中…' : verifying ? '檢查中…' : '儲存並發布'}</button></div>}
-        {checking && <SaveCheckDialog issues={checking.issues} unread={checking.unread} busy={busy} onBack={() => setChecking(null)} onConfirm={() => storeWeek(true)} />}
+        {checking && <SaveCheckDialog issues={checking.issues} unread={checking.unread} busy={busy} onBack={() => setChecking(null)} onConfirm={() => storeWeek(true)} remember={remember} />}
         {canManage && warnings.length > 0 && <details className="text-base text-mc-text/60"><summary className="cursor-pointer py-2">{warnings.length} 項資格／兼任提醒</summary><ul className="space-y-1 py-2">{warnings.map((warning, i) => <li key={i}>{warning}</li>)}</ul></details>}
       </>}
       </>}
@@ -180,6 +188,13 @@ export default function ServiceRoster({ management = false }: { management?: boo
       </details>}
       {canManage && !editing && !gridDirty && <>
         <details className="rounded-xl border border-white/10 bg-mc-card p-4"><summary className="cursor-pointer text-base font-semibold">新增週次</summary><form className="mt-3 flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void act({ action: 'create', startDate: createDate, note: '', stopped: false, assignments: {} }).then(() => setSelected(createDate)).catch(() => {}) }}><label className="flex-1 text-base">週開始（星期一）<input type="date" required className={`${control} mt-2`} value={createDate} disabled={busy} onChange={event => setCreateDate(event.target.value)} /></label><button className={`${button} mt-7`} disabled={busy}>新增</button></form></details>
+        <details className="rounded-xl border border-white/10 bg-mc-card p-4"><summary className="cursor-pointer text-base font-semibold">記住的註記（{data.rules?.length ?? 0}）</summary>
+          <p className="mt-2 text-sm text-mc-text/60">儲存前確認時寫下的註記。自動補空缺會避開這些情況，排不出人才會違反並標黃。</p>
+          {data.rules?.length ? <ul className="mt-3 divide-y divide-white/10">{data.rules.map(rule => <li key={rule.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span className="text-base"><strong>{rule.name}</strong>：{avoidKindLabel[rule.kind]}{rule.role === 'micA' || rule.role === 'micB' ? '麥克風' : serviceRoles.find(r => r.id === rule.role)!.label}<span className="block text-sm text-mc-text/60">「{rule.note}」· {rule.week.slice(5).replace('-', '/')} 週記下</span></span>
+            <button type="button" className={button} onClick={() => { if (window.confirm(`刪除「${rule.note}」？`)) void editRules({ action: 'forget', id: rule.id }).catch(err => setError(err instanceof Error ? err.message : '刪除失敗')) }}>刪除</button>
+          </li>)}</ul> : <p className="mt-3 text-sm text-mc-text/60">還沒有記住的註記。</p>}
+        </details>
         <PersonEditor people={data.people ?? []} members={data.members ?? []} busy={busy} save={act} />
       </>}
       {canManage && <RosterStats data={data} />}

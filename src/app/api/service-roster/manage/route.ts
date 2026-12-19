@@ -3,7 +3,7 @@ import { requireApiUser } from '@/lib/api-auth'
 import { prisma } from '@/lib/db'
 import { sameOrigin } from '@/lib/bulletin-announcements'
 import { RosterError } from '@/lib/service-roster'
-import { editServiceRoster, initializeServiceRoster, rosterSnapshot, RosterConflict } from '@/lib/service-roster-store'
+import { editAvoidRules, editServiceRoster, initializeServiceRoster, rosterSnapshot, RosterConflict } from '@/lib/service-roster-store'
 import { rosterSyncStatus, syncServiceRoster } from '@/lib/service-roster-sync'
 import type { SyncStatus } from '@/lib/service-roster-sync-plan'
 export const dynamic = 'force-dynamic'
@@ -28,6 +28,7 @@ export async function POST(request: Request) {
       sync = await syncServiceRoster(prisma, { date: body.date, id: body.id, choice: body.choice, revision: body.revision })
     }
     else if (body.action === 'initialize') await initializeServiceRoster(prisma)
+    else if (body.action === 'remember' || body.action === 'forget') await editAvoidRules(prisma, body)
     else {
       const result = await editServiceRoster(prisma, body)
       if (body.action === 'preview') return NextResponse.json(result, { headers: { 'Cache-Control': 'no-store' } })
