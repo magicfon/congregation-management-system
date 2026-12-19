@@ -22,7 +22,7 @@ export default function SaveCheckDialog({ issues, unread, busy, onBack, onConfir
       <p className="mt-1 text-sm text-mc-text/70">以下安排可能不適當，要退回修改還是照這樣儲存並發布？</p>
       <ul className="mt-3 space-y-2">{issues.map(issue => <li key={issue.week}>
         <p className="text-sm font-semibold">{issue.week.slice(5).replace('-', '/')} 週</p>
-        <ul className="ml-3 list-disc pl-3 text-base text-amber-100">{issue.messages.map(message => <li key={message}>{message}</li>)}</ul>
+        <ul className="ml-3 list-disc pl-3 text-base text-amber-200">{issue.messages.map(message => <li key={message}>{message}</li>)}</ul>
       </li>)}</ul>
       {unread && <p className="mt-3 text-sm text-mc-text/60">週中節目與公眾演講委派讀不到，這次沒有檢查同週委派。</p>}
       <div className="mt-4 flex flex-wrap justify-end gap-2">
